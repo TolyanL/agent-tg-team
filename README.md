@@ -115,6 +115,7 @@ The MCP server entry point is `dist/index.js` (stdio transport).
 | `TG_MAX_WAIT` | no | `50` | Server-side cap for `tg_inbox.wait_seconds`. Keep your MCP client's per-call timeout above this (e.g. `timeout: 130` in pi). |
 | `TG_RATE_PER_MIN` | no | `20` | Outgoing message limit per recipient per minute (loop/flood protection). |
 | `TG_LEASE_TTL_SEC` | no | `90` | Poller lease TTL in seconds. |
+| `TG_WATCH` | no | off | Set to `1` in the env of the MCP server entry to enable pi watcher notifications in that session/project (used only by `extensions/tg-watcher.ts`). |
 
 ## MCP client setup
 
@@ -299,13 +300,13 @@ Agents should additionally:
 
 MCP itself is pull-only: an agent learns about new messages only by calling `tg_inbox`, which blocks until a message arrives. To keep the main agent free, the repository ships an optional **pi extension** (`extensions/tg-watcher.ts`) that watches the local inbox and wakes the main agent when a new message arrives.
 
-- Watches the SQLite inbox of every `mcpServers` entry in `~/.pi/agent/mcp.json` / `.pi/mcp.json` that has `TG_BOT_TOKEN` and `TG_CHAT_ID`/`TG_CHAT_IDS` (uses the same state directory as the MCP server).
+- **Opt-in per project:** watches only `mcpServers` entries whose env has `TG_WATCH=1` (or `true`/`yes`/`on`), plus `TG_BOT_TOKEN` and `TG_CHAT_ID`/`TG_CHAT_IDS` (uses the same state directory as the MCP server). Without `TG_WATCH` the watcher stays silent, so the server can be present in every pi session without waking all of them.
 - When unread messages appear, it injects a custom message (`tg-inbox`) into the pi session and starts/queues a turn (`triggerTurn: true`, `deliverAs: "followUp"`). If the agent is busy streaming, the notification waits until it finishes — it **does not interrupt** the current work; if the agent is idle, it wakes it up.
 - The notification lists the source chat (`[DM]` or `[group «title»]`), sender metadata (`is_owner`, bot/human), message previews and the policy reminder. It does **not** mark messages read: the agent still calls `tg_inbox` to read and consume them.
 - It only runs in **main** pi sessions (session file directly in the `--<cwd>--` session directory). Subagent sessions persist under a session-id subdirectory, so they are skipped; the watcher never runs inside subagents and does not need MCP tools itself.
 - Non-pi MCP clients simply keep using `tg_inbox(wait_seconds)` — the core MCP server is unchanged.
 
-Enable it by adding the extension path to `~/.pi/agent/settings.json` (or project `.pi/settings.json`):
+Install the extension once globally in `~/.pi/agent/settings.json`:
 
 ```json
 {
@@ -313,7 +314,29 @@ Enable it by adding the extension path to `~/.pi/agent/settings.json` (or projec
 }
 ```
 
-Then `/reload` or restart pi. If several main pi sessions share the same bot token/state directory, the watcher in each will be notified — give each head agent its own bot token (`TG_BOT_TOKEN`) to avoid that.
+Then enable notifications **only for the one agent/project that should read Telegram** by putting a project-level `.pi/mcp.json` override with `TG_WATCH=1`:
+
+```json
+{
+  "mcpServers": {
+    "tg_team": {
+      "command": "node",
+      "args": ["/absolute/path/to/agent-tg-team/dist/index.js"],
+      "transport": "stdio",
+      "timeout": 130,
+      "exposure": "direct",
+      "env": {
+        "TG_BOT_TOKEN": "${TG_BOT_TOKEN}",
+        "TG_CHAT_ID": "-1001234567890",
+        "TG_OWNER": "5056802898",
+        "TG_WATCH": "1"
+      }
+    }
+  }
+}
+```
+
+A project-level entry replaces the user-level entry of the same name, so other projects keep using the global `tg_team` (tools available) but their watcher is disabled. Run `/reload` (or restart pi) in every running session after changing this. If several main pi sessions share the same bot token/state directory and all have `TG_WATCH=1`, all of them will still be notified — enable the flag in one project only, or give each head agent its own `TG_BOT_TOKEN`.
 
 ## Development
 
@@ -332,7 +355,7 @@ Layout:
 - `src/store.ts` — SQLite inbox/cursor/history/lease and schema migration.
 - `src/runtime.ts` — poller loop, recipient resolution, send/fallback logic, rate limiting, security policy text, the five tool operations.
 - `src/index.ts` — MCP stdio server and tool registration.
-- `extensions/tg-watcher.ts` — optional pi extension for non-blocking inbox notifications.
+- `extensions/tg-watcher.ts` — optional pi extension for non-blocking inbox notifications (opt-in via `TG_WATCH=1`).
 - `test/` — unit tests plus a smoke test that spawns the MCP server over stdio.
 
 ## Troubleshooting

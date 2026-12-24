@@ -65,7 +65,7 @@ Tests import from `dist/`, so always rebuild before running tests (`npm test` do
 ### Watcher extension
 
 - `extensions/tg-watcher.ts` is optional and pi-only; the core MCP server must stay independent of it.
-- It must only notify main sessions (session file directly under the `--<cwd>--` sessions directory), never subagent sessions, and must not mark messages read.
+- It must only notify main sessions (session file directly under the `--<cwd>--` sessions directory), never subagent sessions; it is opt-in via env `TG_WATCH=1` on the MCP server entry (project-level `.pi/mcp.json` overrides enable it for one project/agent only), and must not mark messages read.
 - It reads the inbox state DB resolved from `TG_BOT_TOKEN`/`TG_STATE_DIR` in the MCP server env; keep this resolution in sync with `src/config.ts`.
 
 ### Subagent gating
