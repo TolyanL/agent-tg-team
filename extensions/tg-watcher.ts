@@ -37,6 +37,8 @@ function resolveWatches(cwd: string): Watch[] {
   const seen = new Set<string>();
   for (const [name, server] of merged) {
     const env = server.env ?? {};
+    const watchEnabled = expand(String(env.TG_WATCH ?? "")).trim().toLowerCase();
+    if (!["1", "true", "yes", "on"].includes(watchEnabled)) continue;
     const token = expand(String(env.TG_BOT_TOKEN ?? "")).trim();
     const chatId = expand(String(env.TG_CHAT_IDS ?? env.TG_CHAT_ID ?? "")).trim();
     if (!token || !chatId) continue;
