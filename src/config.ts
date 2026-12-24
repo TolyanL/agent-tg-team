@@ -8,6 +8,7 @@ export interface Config {
   chatId: string;
   command: string;
   peers: string[];
+  owners: { ids: number[]; usernames: string[] };
   agentName: string;
   stateDir: string;
   maxTextLength: number;
@@ -19,6 +20,16 @@ export interface Config {
 }
 
 export class ConfigError extends Error {}
+
+function parseOwners(raw: string | undefined): { ids: number[]; usernames: string[] } {
+  const ids: number[] = [];
+  const usernames: string[] = [];
+  for (const token of (raw ?? "").split(/[,\s]+/).map((v) => v.trim()).filter(Boolean)) {
+    if (/^-?\d+$/.test(token)) ids.push(Number(token));
+    else usernames.push(normalizeUsername(token));
+  }
+  return { ids, usernames };
+}
 
 function parsePeers(raw: string | undefined): string[] {
   if (!raw) return [];
@@ -60,6 +71,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     chatId,
     command,
     peers: parsePeers(env.TG_PEERS),
+    owners: parseOwners(env.TG_OWNER),
     agentName: env.TG_AGENT_NAME?.trim() || "",
     stateDir: path.join(stateRoot, tokenKey),
     maxTextLength: num(env.TG_MAX_TEXT, 3900, 500, 4000),
@@ -74,8 +86,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
 export const sendArgsShape = {
   to: z
     .string()
-    .describe("Bot username of the receiving agent, with or without leading @ (must be in TG_PEERS)."),
-  text: z.string().optional().describe("Message text. Plain text; long text is split into multiple messages."),
+    .optional()
+    .describe(
+      "Recipient: bot username, human username, numeric Telegram user id, or omit / pass \"group\" to post a plain message visible to everyone in the group.",
+    ),
+  text: z.string().optional().describe("Message text. Plain text; long text is split into multiple messages. Keep it very short."),
   files: z
     .array(z.string())
     .optional()
@@ -84,12 +99,22 @@ export const sendArgsShape = {
     .number()
     .int()
     .optional()
-    .describe("Telegram message_id of the message you are replying to. Optional; the server auto-replies to the peer's latest message when known."),
+    .describe("Telegram message_id of the message you are replying to. Optional; the server auto-replies to the recipient's latest message when known."),
 };
 
 export type SendArgs = {
-  to: string;
+  to?: string;
   text?: string;
   files?: string[];
   reply_to?: number;
 };
+
+export function senderIsOwner(owners: Config["owners"], sender: { id: number; username?: string }): boolean {
+  if (owners.ids.includes(sender.id)) return true;
+  const username = sender.username ? normalizeUsername(sender.username) : "";
+  return Boolean(username) && owners.usernames.includes(username);
+}
+
+export function ownersConfigured(owners: Config["owners"]): boolean {
+  return owners.ids.length > 0 || owners.usernames.length > 0;
+}

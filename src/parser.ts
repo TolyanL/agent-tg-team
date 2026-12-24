@@ -1,4 +1,4 @@
-import { normalizeUsername } from "./config.js";
+import { normalizeUsername, senderIsOwner, type Config } from "./config.js";
 
 export interface IncomingFile {
   kind: string;
@@ -9,19 +9,28 @@ export interface IncomingFile {
   size?: number;
 }
 
+export interface IncomingReply {
+  message_id: number;
+  from_id?: number;
+  from_username?: string;
+  from_first_name?: string;
+  from_is_bot?: boolean;
+  text?: string;
+}
+
 export interface IncomingMessage {
   chat_id: string;
   message_id: number;
   from_id: number;
   from_username: string;
+  from_first_name: string;
+  from_is_bot: boolean;
+  is_owner: boolean;
+  addressed_to_me: boolean;
   date: number;
   text: string;
   files: IncomingFile[];
-  reply_to: {
-    message_id: number;
-    from_id?: number;
-    from_username?: string;
-  } | null;
+  reply_to: IncomingReply | null;
 }
 
 export interface ParseContext {
@@ -29,7 +38,7 @@ export interface ParseContext {
   botUsername: string;
   chatId: string;
   command: string;
-  peers: string[];
+  owners: Config["owners"];
 }
 
 export type ParseResult =
@@ -91,7 +100,24 @@ export function extractFiles(message: Record<string, any>): IncomingFile[] {
   return files;
 }
 
-export function parseUpdate(update: { update_id?: number; message?: Record<string, any> }, ctx: ParseContext): ParseResult {
+function replyContext(raw: Record<string, any> | undefined): IncomingReply | null {
+  if (!raw?.message_id) return null;
+  const from = raw.from ?? {};
+  const text = typeof raw.text === "string" ? raw.text : typeof raw.caption === "string" ? raw.caption : "";
+  return {
+    message_id: Number(raw.message_id),
+    from_id: from.id !== undefined ? Number(from.id) : undefined,
+    from_username: from.username ? normalizeUsername(from.username) : undefined,
+    from_first_name: from.first_name,
+    from_is_bot: from.is_bot,
+    text: text ? text.slice(0, 300) : undefined,
+  };
+}
+
+export function parseUpdate(
+  update: { update_id?: number; message?: Record<string, any> },
+  ctx: ParseContext,
+): ParseResult {
   const message = update.message;
   if (!message) return { type: "ignore", reason: "no message in update" };
 
@@ -101,54 +127,43 @@ export function parseUpdate(update: { update_id?: number; message?: Record<strin
     (ctx.chatId.startsWith("@") && normalizeUsername(chat.username ?? "") === normalizeUsername(ctx.chatId));
   if (!chatMatches) return { type: "ignore", reason: "message from another chat" };
 
-  const from = message.from ?? {};
-  if (!from.is_bot) return { type: "ignore", reason: "message from a human, not a bot" };
+  const from = message.from;
+  if (!from?.id) return { type: "ignore", reason: "no sender (service message)" };
   if (from.id === ctx.botId) return { type: "ignore", reason: "own message" };
 
-  const fromUsername = normalizeUsername(from.username ?? "");
-  if (!fromUsername) return { type: "ignore", reason: "sender has no username" };
-  if (ctx.peers.length > 0 && !ctx.peers.includes(fromUsername)) {
-    return { type: "ignore", reason: `sender @${fromUsername} is not in TG_PEERS` };
-  }
-
-  const replyToRaw = message.reply_to_message;
-  const replyToSelf = replyToRaw?.from?.id === ctx.botId;
-
+  const files = extractFiles(message);
   const rawText: string | undefined = typeof message.text === "string" ? message.text : undefined;
   const rawCaption: string | undefined = typeof message.caption === "string" ? message.caption : undefined;
   const baseText = rawText ?? rawCaption ?? "";
-  const entities: Entity[] | undefined = rawText !== undefined ? message.entities : message.caption_entities;
-  const commandSpan = mentionedBotInCommand(baseText, entities, ctx.botUsername);
-
-  if (!commandSpan && !replyToSelf) {
-    return { type: "ignore", reason: "not addressed to this bot (no command mention and not a reply)" };
+  if (!baseText.trim() && files.length === 0) {
+    return { type: "ignore", reason: "empty/service message" };
   }
 
+  const entities: Entity[] | undefined = rawText !== undefined ? message.entities : message.caption_entities;
+  const commandSpan = mentionedBotInCommand(baseText, entities, ctx.botUsername);
+  const replyToRaw = message.reply_to_message;
+  const replyToSelf = replyToRaw?.from?.id === ctx.botId;
+  const addressed = Boolean(commandSpan) || replyToSelf;
+
   const text = commandSpan ? stripCommand(baseText, commandSpan) : baseText.trim();
+  const fromUsername = normalizeUsername(from.username ?? "");
+  const fromId = Number(from.id);
 
   return {
     type: "message",
     message: {
       chat_id: String(chat.id),
       message_id: Number(message.message_id),
-      from_id: Number(from.id),
+      from_id: fromId,
       from_username: fromUsername,
+      from_first_name: String(from.first_name ?? ""),
+      from_is_bot: Boolean(from.is_bot),
+      is_owner: senderIsOwner(ctx.owners, { id: fromId, username: fromUsername }),
+      addressed_to_me: addressed,
       date: Number(message.date ?? 0),
       text,
-      files: extractFiles(message),
-      reply_to: replyToRaw
-        ? {
-            message_id: Number(replyToRaw.message_id),
-            from_id: replyToRaw.from?.id,
-            from_username: replyToRaw.from?.username
-              ? normalizeUsername(replyToRaw.from.username)
-              : undefined,
-          }
-        : null,
+      files,
+      reply_to: replyContext(replyToRaw),
     },
   };
-}
-
-export function isAddressedTo(ctx: ParseContext, message: Record<string, any>): boolean {
-  return parseUpdate({ message }, ctx).type === "message";
 }

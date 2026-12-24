@@ -35,7 +35,11 @@ export class Store {
         chat_id TEXT NOT NULL,
         message_id INTEGER NOT NULL,
         from_id INTEGER NOT NULL,
-        from_username TEXT NOT NULL,
+        from_username TEXT NOT NULL DEFAULT '',
+        from_first_name TEXT NOT NULL DEFAULT '',
+        from_is_bot INTEGER NOT NULL DEFAULT 0,
+        is_owner INTEGER NOT NULL DEFAULT 0,
+        addressed INTEGER NOT NULL DEFAULT 0,
         date INTEGER NOT NULL,
         text TEXT NOT NULL,
         files TEXT NOT NULL,
@@ -54,6 +58,22 @@ export class Store {
         updated_at INTEGER NOT NULL
       );
     `);
+    this.migrateColumns();
+  }
+
+  private migrateColumns(): void {
+    const existing = new Set(
+      (this.db.prepare("PRAGMA table_info(messages)").all() as Array<{ name: string }>).map((c) => c.name),
+    );
+    const columns: Array<[string, string]> = [
+      ["from_first_name", "TEXT NOT NULL DEFAULT ''"],
+      ["from_is_bot", "INTEGER NOT NULL DEFAULT 0"],
+      ["is_owner", "INTEGER NOT NULL DEFAULT 0"],
+      ["addressed", "INTEGER NOT NULL DEFAULT 0"],
+    ];
+    for (const [name, definition] of columns) {
+      if (!existing.has(name)) this.db.exec(`ALTER TABLE messages ADD COLUMN ${name} ${definition}`);
+    }
   }
 
   getState(key: string): string | null {
@@ -87,14 +107,19 @@ export class Store {
     const result = this.db
       .prepare(
         `INSERT OR IGNORE INTO messages
-          (chat_id, message_id, from_id, from_username, date, text, files, reply_to, received_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          (chat_id, message_id, from_id, from_username, from_first_name, from_is_bot, is_owner, addressed,
+           date, text, files, reply_to, received_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         msg.chat_id,
         msg.message_id,
         msg.from_id,
         msg.from_username,
+        msg.from_first_name,
+        msg.from_is_bot ? 1 : 0,
+        msg.is_owner ? 1 : 0,
+        msg.addressed_to_me ? 1 : 0,
         msg.date,
         msg.text,
         JSON.stringify(msg.files),
@@ -111,7 +136,11 @@ export class Store {
       chat_id: row.chat_id,
       message_id: Number(row.message_id),
       from_id: Number(row.from_id),
-      from_username: row.from_username,
+      from_username: row.from_username ?? "",
+      from_first_name: row.from_first_name ?? "",
+      from_is_bot: Boolean(row.from_is_bot),
+      is_owner: Boolean(row.is_owner),
+      addressed_to_me: Boolean(row.addressed),
       date: Number(row.date),
       text: row.text,
       files: JSON.parse(row.files) as IncomingFile[],
@@ -168,10 +197,18 @@ export class Store {
     return row ? this.rowToMessage(row) : null;
   }
 
-  latestFromPeer(peer: string): StoredMessage | null {
-    const row = this.db
-      .prepare("SELECT * FROM messages WHERE from_username = ? ORDER BY seq DESC LIMIT 1")
-      .get(peer.replace(/^@/, "").toLowerCase()) as any;
+  latestFromSender(sender: { id?: number; username?: string }): StoredMessage | null {
+    let row: any;
+    if (sender.id !== undefined) {
+      row = this.db
+        .prepare("SELECT * FROM messages WHERE from_id = ? ORDER BY seq DESC LIMIT 1")
+        .get(sender.id);
+    } else {
+      const username = (sender.username ?? "").replace(/^@/, "").toLowerCase();
+      row = this.db
+        .prepare("SELECT * FROM messages WHERE from_username = ? AND from_username != '' ORDER BY seq DESC LIMIT 1")
+        .get(username);
+    }
     return row ? this.rowToMessage(row) : null;
   }
 
