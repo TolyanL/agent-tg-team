@@ -238,6 +238,8 @@ Each incoming message returned by `tg_inbox` / `tg_history` explains where it ca
 }
 ```
 
+If a message replies to another message, `reply_to` carries the original message context: `{ message_id, from_id, from_username, from_first_name, from_is_bot, text, files }` — the original text (up to 4000 chars) and metadata for its attachments. A reply to someone else's message is still stored and notified (privacy mode off in groups; any DM); its `addressed_to_me` is `false` unless it replies to this bot's own message or addresses it by command mention. The watcher notification also includes a short `(replying to ...)` preview.
+
 ### Typical flows
 
 1. **Owner → agent:** the owner writes in a configured group or sends a private DM to the bot; `tg_inbox` returns the message with `from.is_owner=true`. The agent may act on it and replies in the same chat via `tg_send` to the owner's username/id (a DM stays a DM, a group message stays in its group).
@@ -272,7 +274,7 @@ Incoming (in `src/parser.ts`):
 - the command mention to this bot is stripped from the body; other text is kept as is;
 - files are extracted from `document`, largest `photo`, `video`, `animation`, `audio`, `voice`, `video_note`;
 - duplicates are ignored via the unique `(chat_id, message_id)` constraint;
-- `reply_to` includes the replied message's `message_id`, sender fields and a 300-char text preview.
+- `reply_to` includes the replied message's `message_id`, sender fields, text (up to 4000 chars) and files metadata (`tg_download` accepts a `file_id` directly, so attachments of a replied-to message can be fetched too).
 
 ## Files and limits
 
@@ -336,7 +338,7 @@ Then enable notifications **only for the one agent/project that should read Tele
 }
 ```
 
-A project-level entry replaces the user-level entry of the same name, so other projects keep using the global `tg_team` (tools available) but their watcher is disabled. Run `/reload` (or restart pi) in every running session after changing this. If several main pi sessions share the same bot token/state directory and all have `TG_WATCH=1`, all of them will still be notified — enable the flag in one project only, or give each head agent its own `TG_BOT_TOKEN`.
+The "project" is the pi session's working directory (`cwd`): the watcher reads `<cwd>/.pi/mcp.json` and merges it over `~/.pi/agent/mcp.json`, so a project-level entry replaces the user-level entry of the same name. Other projects keep using the global `tg_team` (tools available) but their watcher is disabled. Run `/reload` (or restart pi) in every running session after changing this. If several main pi sessions share the same bot token/state directory and all have `TG_WATCH=1`, all of them will still be notified — enable the flag in one project only, or give each head agent its own `TG_BOT_TOKEN`.
 
 ## Development
 
