@@ -108,7 +108,18 @@ export default function (pi: ExtensionAPI) {
         watch.notifiedSeq = Math.max(watch.notifiedSeq, Number(rows[rows.length - 1].seq));
         const lines = rows.map((row) => {
           const text = preview(row.text) || `[${JSON.parse(row.files || "[]").length} file(s)]`;
-          return `- seq ${row.seq} msg_id ${row.message_id} [${describeChat(row)}] from ${describeSender(row)}: ${text}`;
+          let reply = "";
+          try {
+            const raw = row.reply_to ? JSON.parse(row.reply_to) : null;
+            if (raw?.message_id) {
+              const who = raw.from_username ? `@${raw.from_username}` : raw.from_first_name || raw.from_id || "someone";
+              const replied = preview(raw.text, 120) || `[${(raw.files ?? []).length} file(s)]`;
+              reply = ` (replying to ${who}: ${replied})`;
+            }
+          } catch {
+            /* ignore malformed reply context */
+          }
+          return `- seq ${row.seq} msg_id ${row.message_id} [${describeChat(row)}] from ${describeSender(row)}: ${text}${reply}`;
         });
         const content =
           `[tg_team] ${rows.length} new Telegram group message(s):\n${lines.join("\n")}\n` +

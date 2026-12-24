@@ -16,6 +16,7 @@ export interface IncomingReply {
   from_first_name?: string;
   from_is_bot?: boolean;
   text?: string;
+  files?: IncomingFile[];
 }
 
 export interface IncomingMessage {
@@ -113,7 +114,8 @@ function replyContext(raw: Record<string, any> | undefined): IncomingReply | nul
     from_username: from.username ? normalizeUsername(from.username) : undefined,
     from_first_name: from.first_name,
     from_is_bot: from.is_bot,
-    text: text ? text.slice(0, 300) : undefined,
+    text: text ? text.slice(0, 4000) : undefined,
+    files: extractFiles(raw),
   };
 }
 
