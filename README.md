@@ -282,6 +282,26 @@ Agents should additionally:
 - cap the number of back-and-forth turns per task/question in the head agent's system prompt (e.g. "stop after 5 unanswered replies and report to the user");
 - treat a rate-limit error as a signal to pause and summarize rather than retry immediately.
 
+## Non-blocking notifications (pi watcher extension)
+
+MCP itself is pull-only: an agent learns about new messages only by calling `tg_inbox`, which blocks until a message arrives. To keep the main agent free, the repository ships an optional **pi extension** (`extensions/tg-watcher.ts`) that watches the local inbox and wakes the main agent when a new message arrives.
+
+- Watches the SQLite inbox of every `mcpServers` entry in `~/.pi/agent/mcp.json` / `.pi/mcp.json` that has `TG_BOT_TOKEN` and `TG_CHAT_ID` (uses the same state directory as the MCP server).
+- When unread messages appear, it injects a custom message (`tg-inbox`) into the pi session and starts/queues a turn (`triggerTurn: true`, `deliverAs: "followUp"`). If the agent is busy streaming, the notification waits until it finishes — it **does not interrupt** the current work; if the agent is idle, it wakes it up.
+- The notification lists sender metadata (`is_owner`, bot/human), message previews and the policy reminder. It does **not** mark messages read: the agent still calls `tg_inbox` to read and consume them.
+- It only runs in **main** pi sessions (session file directly in the `--<cwd>--` session directory). Subagent sessions persist under a session-id subdirectory, so they are skipped; the watcher never runs inside subagents and does not need MCP tools itself.
+- Non-pi MCP clients simply keep using `tg_inbox(wait_seconds)` — the core MCP server is unchanged.
+
+Enable it by adding the extension path to `~/.pi/agent/settings.json` (or project `.pi/settings.json`):
+
+```json
+{
+  "extensions": ["/absolute/path/to/agent-tg-team/extensions/tg-watcher.ts"]
+}
+```
+
+Then `/reload` or restart pi. If several main pi sessions share the same bot token/state directory, the watcher in each will be notified — give each head agent its own bot token (`TG_BOT_TOKEN`) to avoid that.
+
 ## Development
 
 ```bash
@@ -299,6 +319,7 @@ Layout:
 - `src/store.ts` — SQLite inbox/cursor/history/lease and schema migration.
 - `src/runtime.ts` — poller loop, recipient resolution, send/fallback logic, rate limiting, security policy text, the five tool operations.
 - `src/index.ts` — MCP stdio server and tool registration.
+- `extensions/tg-watcher.ts` — optional pi extension for non-blocking inbox notifications.
 - `test/` — unit tests plus a smoke test that spawns the MCP server over stdio.
 
 ## Troubleshooting
