@@ -111,7 +111,7 @@ export class Runtime {
     return {
       botId: me.id,
       botUsername: me.username,
-      chatId: this.config.chatId,
+      chatIds: this.config.chatIds,
       command: this.config.command,
       owners: this.config.owners,
     };
@@ -194,14 +194,28 @@ export class Runtime {
     this.rateLog.set(target, list);
   }
 
+  private isPrivateChatId(chatId: string): boolean {
+    return /^\d+$/.test(chatId);
+  }
+
+  private findConfiguredChat(raw: string): string | null {
+    const value = raw.trim();
+    for (const configured of this.config.chatIds) {
+      if (configured === value) return configured;
+      if (configured.startsWith("@") && normalizeUsername(configured) === normalizeUsername(value)) return configured;
+    }
+    return null;
+  }
+
   private async sendTextPart(
     targetKey: string,
+    chatId: string,
     part: OutgoingPart,
     prefix: AddressPrefix | null,
     replyTo?: number,
   ): Promise<number> {
     this.checkRate(targetKey);
-    const params: Record<string, unknown> = { chat_id: this.config.chatId, text: part.text };
+    const params: Record<string, unknown> = { chat_id: chatId, text: part.text };
     if (part.entities) params.entities = part.entities;
     if (!replyTo) {
       return (await this.api.sendMessage(params)).message_id;
@@ -222,7 +236,7 @@ export class Runtime {
     for (const fallback of fallbackParts) {
       this.checkRate(targetKey);
       const fallbackParams: Record<string, unknown> = {
-        chat_id: this.config.chatId,
+        chat_id: chatId,
         text: fallback.text,
       };
       if (fallback.entities) fallbackParams.entities = fallback.entities;
@@ -233,13 +247,14 @@ export class Runtime {
 
   private async sendDocumentPart(
     targetKey: string,
+    chatId: string,
     filePath: string,
     primary: { caption?: string; captionEntities?: OutgoingPart["entities"] },
     opts: { replyTo?: number; rawCaptionText?: string; prefix: AddressPrefix | null },
   ): Promise<number> {
     if (!opts.replyTo) {
       this.checkRate(targetKey);
-      const result = await this.api.sendDocument(this.config.chatId, filePath, {
+      const result = await this.api.sendDocument(chatId, filePath, {
         caption: primary.caption,
         captionEntities: primary.captionEntities,
       });
@@ -247,7 +262,7 @@ export class Runtime {
     }
     this.checkRate(targetKey);
     try {
-      const result = await this.api.sendDocument(this.config.chatId, filePath, {
+      const result = await this.api.sendDocument(chatId, filePath, {
         caption: primary.caption,
         captionEntities: primary.captionEntities,
         replyTo: opts.replyTo,
@@ -262,7 +277,7 @@ export class Runtime {
       prefix: opts.prefix,
     });
     this.checkRate(targetKey);
-    const result = await this.api.sendDocument(this.config.chatId, filePath, {
+    const result = await this.api.sendDocument(chatId, filePath, {
       caption: fallback.caption,
       captionEntities: fallback.entities,
     });
@@ -309,13 +324,14 @@ export class Runtime {
         if (userId === me.id) throw new ToolError("Cannot send to self.");
         latest = this.store.latestFromSender({ id: userId });
         if (!latest) {
-          throw new ToolError(
-            `No stored message from user id ${userId}. Use their username or reply_to instead.`,
-          );
+          // A DM can be started with just a numeric user id when no history exists yet.
+          recipientKind = "human";
+          targetKey = `id:${userId}`;
+        } else {
+          recipientKind = latest.from_is_bot ? "bot" : "human";
+          username = latest.from_username || undefined;
+          targetKey = username ?? `id:${userId}`;
         }
-        recipientKind = latest.from_is_bot ? "bot" : "human";
-        username = latest.from_username || undefined;
-        targetKey = username ?? `id:${userId}`;
       } else {
         username = normalizeUsername(toRaw);
         if (!/^[a-z0-9_]{3,32}$/.test(username)) throw new ToolError(`Invalid recipient username: ${toRaw}`);
@@ -334,16 +350,87 @@ export class Runtime {
       if (!username) throw new ToolError("Bot recipient has no username; cannot address it.");
     }
 
+    const dmAlias = new Set(["dm", "private", "pm"]);
+    const explicitRaw = args.chat_id !== undefined && args.chat_id !== null ? String(args.chat_id).trim() : "";
+    let explicitDm = Boolean(explicitRaw) && dmAlias.has(explicitRaw.toLowerCase());
+    let explicitChat: string | undefined;
+
+    if (explicitRaw && !explicitDm) {
+      const configured = this.findConfiguredChat(explicitRaw);
+      if (configured) {
+        explicitChat = configured;
+      } else if (recipientKind !== "group") {
+        const explicitNorm = explicitRaw.startsWith("@") ? normalizeUsername(explicitRaw) : explicitRaw;
+        const matchesBotDm = recipientKind === "bot" && Boolean(username) && explicitNorm === username;
+        const numeric = /^\d+$/.test(explicitRaw) ? Number(explicitRaw) : undefined;
+        const matchesHumanDm =
+          recipientKind === "human" &&
+          numeric !== undefined &&
+          (numeric === userId ||
+            numeric === latest?.from_id ||
+            numeric === Number(latest?.chat_id));
+        if (matchesBotDm) {
+          explicitDm = true;
+          explicitChat = `@${username}`;
+        } else if (matchesHumanDm) {
+          explicitDm = true;
+          explicitChat = String(numeric);
+        }
+      }
+      if (!explicitChat && !explicitDm) {
+        throw new ToolError(
+          `chat_id "${explicitRaw}" is not configured (TG_CHAT_IDs: ${this.config.chatIds.join(", ")}) and is not a DM address for this recipient.`,
+        );
+      }
+    }
+    if (explicitDm && recipientKind === "group") {
+      throw new ToolError('chat_id="dm" requires a recipient in `to` (a bot or human).');
+    }
+
+    let destinationChatId: string | undefined = explicitChat;
+    let dmMode = explicitDm || (explicitChat ? this.isPrivateChatId(explicitChat) : false);
+
+    if (!destinationChatId && !explicitDm && !explicitChat && recipientKind !== "group" && latest) {
+      if (this.isPrivateChatId(latest.chat_id)) {
+        dmMode = true;
+        destinationChatId = recipientKind === "bot" ? `@${username}` : latest.chat_id;
+      } else {
+        destinationChatId = latest.chat_id;
+      }
+    }
+
+    if (!destinationChatId) {
+      if (explicitDm) {
+        if (recipientKind === "bot" && username) {
+          destinationChatId = `@${username}`;
+        } else if (recipientKind === "human") {
+          const dmId = userId ?? latest?.from_id ?? (latest && this.isPrivateChatId(latest.chat_id) ? Number(latest.chat_id) : undefined);
+          if (!dmId) {
+            throw new ToolError("DM to this human requires their numeric Telegram user id or an existing private chat.");
+          }
+          destinationChatId = String(dmId);
+        } else {
+          throw new ToolError('chat_id="dm" requires a recipient in `to` (a bot or human).');
+        }
+      } else {
+        destinationChatId = this.config.chatIds[0];
+      }
+    }
+
     let replyTo: number | undefined = args.reply_to;
-    if (replyTo === undefined && recipientKind !== "group" && latest) replyTo = latest.message_id;
+    if (replyTo === undefined && !explicitDm && !explicitChat && recipientKind !== "group" && latest) {
+      replyTo = latest.message_id;
+    }
     const useReply = replyTo !== undefined;
 
     let prefix: AddressPrefix | null = null;
     if (recipientKind === "bot") {
-      prefix = botPrefix(this.config.command, username!);
+      if (!dmMode) prefix = botPrefix(this.config.command, username!);
     } else if (recipientKind === "human") {
-      if (!username && !useReply) throw new ToolError("Human recipient has no username; provide reply_to.");
-      prefix = username ? humanPrefix(username) : null;
+      if (!dmMode) {
+        if (!username && !useReply) throw new ToolError("Human recipient has no username; provide reply_to or chat_id=\"dm\" with numeric id.");
+        prefix = username ? humanPrefix(username) : null;
+      }
     }
 
     const messageIds: number[] = [];
@@ -364,7 +451,7 @@ export class Runtime {
         } else {
           primary = { caption: prefix.text, captionEntities: entityForPrefix(prefix) };
         }
-        const id = await this.sendDocumentPart(targetKey, filePath, primary, {
+        const id = await this.sendDocumentPart(targetKey, destinationChatId, filePath, primary, {
           replyTo: useReply ? replyTo : undefined,
           rawCaptionText,
           prefix,
@@ -382,7 +469,7 @@ export class Runtime {
         maxLen: this.config.maxTextLength,
       });
       for (const part of parts) {
-        const id = await this.sendTextPart(targetKey, part, prefix, useReply ? replyTo : undefined);
+        const id = await this.sendTextPart(targetKey, destinationChatId, part, prefix, useReply ? replyTo : undefined);
         messageIds.push(id);
       }
     }
@@ -391,14 +478,18 @@ export class Runtime {
       sent: true,
       to: targetKey,
       recipient_kind: recipientKind,
+      chat_id: destinationChatId,
+      direct_message: dmMode,
       message_ids: messageIds,
-      addressed_by: useReply
-        ? "reply"
-        : prefix
-          ? prefix.entityType === "bot_command"
-            ? "command_mention"
-            : "mention"
-          : "group_broadcast",
+      addressed_by: dmMode
+        ? "direct_message"
+        : useReply
+          ? "reply"
+          : prefix
+            ? prefix.entityType === "bot_command"
+              ? "command_mention"
+              : "mention"
+            : "group_broadcast",
     };
   }
 
@@ -506,7 +597,8 @@ export class Runtime {
       agent: this.config.agentName || me.username,
       bot_id: me.id,
       username: me.username,
-      chat_id: this.config.chatId,
+      chat_id: this.config.chatIds[0],
+      chat_ids: this.config.chatIds,
       command: this.config.command,
       owner: {
         configured,

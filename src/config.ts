@@ -5,7 +5,7 @@ import { z } from "zod";
 
 export interface Config {
   token: string;
-  chatId: string;
+  chatIds: string[];
   command: string;
   peers: string[];
   owners: { ids: number[]; usernames: string[] };
@@ -31,6 +31,19 @@ function parseOwners(raw: string | undefined): { ids: number[]; usernames: strin
   return { ids, usernames };
 }
 
+function parseChatIds(raw: string | undefined): string[] {
+  const seen = new Set<string>();
+  const ids: string[] = [];
+  for (const token of (raw ?? "").split(/[,\s]+/).map((v) => v.trim()).filter(Boolean)) {
+    const normalized = token.startsWith("@") ? `@${normalizeUsername(token)}` : token;
+    if (!seen.has(normalized)) {
+      seen.add(normalized);
+      ids.push(normalized);
+    }
+  }
+  return ids;
+}
+
 function parsePeers(raw: string | undefined): string[] {
   if (!raw) return [];
   return raw
@@ -46,8 +59,10 @@ export function normalizeUsername(value: string): string {
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const token = env.TG_BOT_TOKEN?.trim();
   if (!token) throw new ConfigError("TG_BOT_TOKEN is required");
-  const chatId = env.TG_CHAT_ID?.trim();
-  if (!chatId) throw new ConfigError("TG_CHAT_ID is required (id of the shared group)");
+  const chatIds = parseChatIds(env.TG_CHAT_IDS || env.TG_CHAT_ID);
+  if (chatIds.length === 0) {
+    throw new ConfigError("TG_CHAT_ID is required: one or more chat ids, comma-separated (TG_CHAT_IDS also accepted)");
+  }
 
   const command = (env.TG_CMD?.trim() || "msg").toLowerCase();
   if (!/^[a-z0-9_]{1,32}$/.test(command)) {
@@ -68,7 +83,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
 
   return {
     token,
-    chatId,
+    chatIds,
     command,
     peers: parsePeers(env.TG_PEERS),
     owners: parseOwners(env.TG_OWNER),
@@ -88,7 +103,13 @@ export const sendArgsShape = {
     .string()
     .optional()
     .describe(
-      "Recipient: bot username, human username, numeric Telegram user id, or omit / pass \"group\" to post a plain message visible to everyone in the group.",
+      "Recipient: bot username, human username, numeric Telegram user id, or omit / pass \"group\" to post a plain message visible to everyone in the chat.",
+    ),
+  chat_id: z
+    .union([z.string(), z.number()])
+    .optional()
+    .describe(
+      "Destination chat: one of the configured chat ids/usernames, or \"dm\" / \"private\" to message the recipient in a private chat. Omit to reply in the recipient's latest chat (or the first configured chat for broadcasts).",
     ),
   text: z.string().optional().describe("Message text. Plain text; long text is split into multiple messages. Keep it very short."),
   files: z
@@ -104,6 +125,7 @@ export const sendArgsShape = {
 
 export type SendArgs = {
   to?: string;
+  chat_id?: string | number;
   text?: string;
   files?: string[];
   reply_to?: number;

@@ -38,7 +38,7 @@ function resolveWatches(cwd: string): Watch[] {
   for (const [name, server] of merged) {
     const env = server.env ?? {};
     const token = expand(String(env.TG_BOT_TOKEN ?? "")).trim();
-    const chatId = expand(String(env.TG_CHAT_ID ?? "")).trim();
+    const chatId = expand(String(env.TG_CHAT_IDS ?? env.TG_CHAT_ID ?? "")).trim();
     if (!token || !chatId) continue;
     const tokenKey = createHash("sha256").update(token).digest("hex").slice(0, 16);
     const stateRoot =

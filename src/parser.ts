@@ -36,7 +36,7 @@ export interface IncomingMessage {
 export interface ParseContext {
   botId: number;
   botUsername: string;
-  chatId: string;
+  chatIds: string[];
   command: string;
   owners: Config["owners"];
 }
@@ -122,10 +122,15 @@ export function parseUpdate(
   if (!message) return { type: "ignore", reason: "no message in update" };
 
   const chat = message.chat ?? {};
+  const isPrivate = chat.type === "private";
   const chatMatches =
-    String(chat.id) === String(ctx.chatId) ||
-    (ctx.chatId.startsWith("@") && normalizeUsername(chat.username ?? "") === normalizeUsername(ctx.chatId));
-  if (!chatMatches) return { type: "ignore", reason: "message from another chat" };
+    isPrivate ||
+    ctx.chatIds.some(
+      (id) =>
+        id === String(chat.id) ||
+        (id.startsWith("@") && normalizeUsername(chat.username ?? "") === normalizeUsername(id)),
+    );
+  if (!chatMatches) return { type: "ignore", reason: "message from an unconfigured chat" };
 
   const from = message.from;
   if (!from?.id) return { type: "ignore", reason: "no sender (service message)" };
@@ -143,7 +148,7 @@ export function parseUpdate(
   const commandSpan = mentionedBotInCommand(baseText, entities, ctx.botUsername);
   const replyToRaw = message.reply_to_message;
   const replyToSelf = replyToRaw?.from?.id === ctx.botId;
-  const addressed = Boolean(commandSpan) || replyToSelf;
+  const addressed = isPrivate || Boolean(commandSpan) || replyToSelf;
 
   const text = commandSpan ? stripCommand(baseText, commandSpan) : baseText.trim();
   const fromUsername = normalizeUsername(from.username ?? "");
