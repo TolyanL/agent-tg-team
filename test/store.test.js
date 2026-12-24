@@ -80,7 +80,7 @@ test("lease with dead pid can be taken over", () => {
   store.close();
 });
 
-test("migrates a v0.1 database that lacks sender/owner columns", () => {
+test("migrates a v1.0 database that lacks sender/owner columns", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "agent-tg-team-migrate-"));
   const db = new DatabaseSync(path.join(dir, "state.sqlite"));
   db.exec(`

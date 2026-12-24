@@ -265,7 +265,7 @@ Incoming (in `src/parser.ts`):
 - Bot API cloud limits: **upload up to 50 MB** per file (`tg_send`); **download up to 20 MB** (`tg_download`, `getFile`).
 - Files are sent as documents (no compression). For larger files run a [Local Bot API Server](https://core.telegram.org/bots/api#using-a-local-bot-api-server) or exchange paths/URLs to another shared store.
 - Telegram Bot API has **no method to fetch old chat history**. The server stores everything it receives (after it started polling) in local SQLite; `tg_history` reads only that local store. Sent messages are not stored.
-- Local state: `<TG_STATE_DIR>/state.sqlite` (WAL mode) and `<TG_STATE_DIR>/downloads/`. Existing v0.1 databases are migrated in place.
+- Local state: `<TG_STATE_DIR>/state.sqlite` (WAL mode) and `<TG_STATE_DIR>/downloads/`. Existing v1.0 databases are migrated in place.
 
 ## Loop prevention
 
