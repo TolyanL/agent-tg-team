@@ -33,6 +33,9 @@ export class Store {
       CREATE TABLE IF NOT EXISTS messages (
         seq INTEGER PRIMARY KEY AUTOINCREMENT,
         chat_id TEXT NOT NULL,
+        chat_type TEXT NOT NULL DEFAULT '',
+        chat_title TEXT NOT NULL DEFAULT '',
+        chat_username TEXT NOT NULL DEFAULT '',
         message_id INTEGER NOT NULL,
         from_id INTEGER NOT NULL,
         from_username TEXT NOT NULL DEFAULT '',
@@ -66,6 +69,9 @@ export class Store {
       (this.db.prepare("PRAGMA table_info(messages)").all() as Array<{ name: string }>).map((c) => c.name),
     );
     const columns: Array<[string, string]> = [
+      ["chat_type", "TEXT NOT NULL DEFAULT ''"],
+      ["chat_title", "TEXT NOT NULL DEFAULT ''"],
+      ["chat_username", "TEXT NOT NULL DEFAULT ''"],
       ["from_first_name", "TEXT NOT NULL DEFAULT ''"],
       ["from_is_bot", "INTEGER NOT NULL DEFAULT 0"],
       ["is_owner", "INTEGER NOT NULL DEFAULT 0"],
@@ -107,12 +113,15 @@ export class Store {
     const result = this.db
       .prepare(
         `INSERT OR IGNORE INTO messages
-          (chat_id, message_id, from_id, from_username, from_first_name, from_is_bot, is_owner, addressed,
-           date, text, files, reply_to, received_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          (chat_id, chat_type, chat_title, chat_username, message_id, from_id, from_username, from_first_name,
+           from_is_bot, is_owner, addressed, date, text, files, reply_to, received_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         msg.chat_id,
+        msg.chat_type ?? "",
+        msg.chat_title ?? "",
+        msg.chat_username ?? "",
         msg.message_id,
         msg.from_id,
         msg.from_username,
@@ -134,6 +143,9 @@ export class Store {
     return {
       seq: Number(row.seq),
       chat_id: row.chat_id,
+      chat_type: row.chat_type ?? "",
+      chat_title: row.chat_title ?? "",
+      chat_username: row.chat_username ?? "",
       message_id: Number(row.message_id),
       from_id: Number(row.from_id),
       from_username: row.from_username ?? "",

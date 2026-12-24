@@ -62,6 +62,14 @@ function describeSender(row: any): string {
   return `${name}${handle} [${tags.join(", ")}]`;
 }
 
+function describeChat(row: any): string {
+  const chatId = String(row.chat_id ?? "");
+  const privateChat = row.chat_type === "private" || (!row.chat_type && /^\d+$/.test(chatId));
+  if (privateChat) return "DM";
+  const title = row.chat_title ? ` «${row.chat_title}»` : "";
+  return `group${title}`;
+}
+
 function preview(text: string, limit = 200): string {
   const flat = String(text ?? "").replace(/\s+/g, " ").trim();
   return flat.length > limit ? `${flat.slice(0, limit - 1)}…` : flat;
@@ -98,7 +106,7 @@ export default function (pi: ExtensionAPI) {
         watch.notifiedSeq = Math.max(watch.notifiedSeq, Number(rows[rows.length - 1].seq));
         const lines = rows.map((row) => {
           const text = preview(row.text) || `[${JSON.parse(row.files || "[]").length} file(s)]`;
-          return `- seq ${row.seq} msg_id ${row.message_id} from ${describeSender(row)}: ${text}`;
+          return `- seq ${row.seq} msg_id ${row.message_id} [${describeChat(row)}] from ${describeSender(row)}: ${text}`;
         });
         const content =
           `[tg_team] ${rows.length} new Telegram group message(s):\n${lines.join("\n")}\n` +

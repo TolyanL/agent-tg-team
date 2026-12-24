@@ -41,10 +41,27 @@ function isReplyError(err: unknown): boolean {
   return err instanceof TelegramError && err.code === 400 && /repl|message_id_invalid/i.test(err.description);
 }
 
+function isPrivateChatId(chatId: string): boolean {
+  return /^\d+$/.test(chatId);
+}
+
+function describeChat(msg: StoredMessage): Record<string, unknown> {
+  const privateChat = msg.chat_type === "private" || (!msg.chat_type && isPrivateChatId(msg.chat_id));
+  const kind = privateChat ? "dm" : msg.chat_type === "channel" ? "channel" : "group";
+  return {
+    id: msg.chat_id,
+    kind,
+    type: msg.chat_type || (privateChat ? "private" : "group"),
+    title: msg.chat_title || null,
+    username: msg.chat_username || null,
+  };
+}
+
 function formatStored(msg: StoredMessage): Record<string, unknown> {
   return {
     seq: msg.seq,
     message_id: msg.message_id,
+    chat: describeChat(msg),
     from: {
       id: msg.from_id,
       username: msg.from_username || null,
@@ -192,10 +209,6 @@ export class Runtime {
     }
     list.push(now);
     this.rateLog.set(target, list);
-  }
-
-  private isPrivateChatId(chatId: string): boolean {
-    return /^\d+$/.test(chatId);
   }
 
   private findConfiguredChat(raw: string): string | null {
@@ -388,10 +401,10 @@ export class Runtime {
     }
 
     let destinationChatId: string | undefined = explicitChat;
-    let dmMode = explicitDm || (explicitChat ? this.isPrivateChatId(explicitChat) : false);
+    let dmMode = explicitDm || (explicitChat ? isPrivateChatId(explicitChat) : false);
 
     if (!destinationChatId && !explicitDm && !explicitChat && recipientKind !== "group" && latest) {
-      if (this.isPrivateChatId(latest.chat_id)) {
+      if (isPrivateChatId(latest.chat_id)) {
         dmMode = true;
         destinationChatId = recipientKind === "bot" ? `@${username}` : latest.chat_id;
       } else {
@@ -404,7 +417,7 @@ export class Runtime {
         if (recipientKind === "bot" && username) {
           destinationChatId = `@${username}`;
         } else if (recipientKind === "human") {
-          const dmId = userId ?? latest?.from_id ?? (latest && this.isPrivateChatId(latest.chat_id) ? Number(latest.chat_id) : undefined);
+          const dmId = userId ?? latest?.from_id ?? (latest && isPrivateChatId(latest.chat_id) ? Number(latest.chat_id) : undefined);
           if (!dmId) {
             throw new ToolError("DM to this human requires their numeric Telegram user id or an existing private chat.");
           }

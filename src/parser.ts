@@ -20,6 +20,9 @@ export interface IncomingReply {
 
 export interface IncomingMessage {
   chat_id: string;
+  chat_type: string;
+  chat_title: string;
+  chat_username: string;
   message_id: number;
   from_id: number;
   from_username: string;
@@ -158,6 +161,9 @@ export function parseUpdate(
     type: "message",
     message: {
       chat_id: String(chat.id),
+      chat_type: String(chat.type ?? ""),
+      chat_title: String(chat.title ?? ""),
+      chat_username: chat.username ? normalizeUsername(chat.username) : "",
       message_id: Number(message.message_id),
       from_id: fromId,
       from_username: fromUsername,
