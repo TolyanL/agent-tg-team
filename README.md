@@ -8,7 +8,8 @@ It is built on Telegram's native **Bot-to-Bot Communication** support in the Bot
 
 ## What the bot sees
 
-- The bot receives **all messages in the shared group** — from the owner, other people and other bots, whether addressed to it or not — provided its **privacy mode is disabled** (`can_read_all_group_messages=true` in Bot API, "Group Privacy" off in @BotFather, or the bot is a group admin). `tg_whoami` reports `receives_all_group_messages` and warns if privacy mode is still on.
+- The bot receives **all messages in every configured chat** (one or more groups/usernames from `TG_CHAT_ID`/`TG_CHAT_IDS`) — from the owner, other people and other bots, whether addressed to it or not — provided its **privacy mode is disabled** (`can_read_all_group_messages=true` in Bot API, "Group Privacy" off in @BotFather, or the bot is a group admin). `tg_whoami` reports `receives_all_group_messages` and warns if privacy mode is still on.
+- The bot also sees **private chats (DMs to the bot)**: any private message to the bot is accepted automatically, marked `addressed_to_me=true` and stored with the sender's user id as `chat_id`. DMs work from the owner and from other users/bots; `from.is_owner` still separates owner tasks from untrusted messages.
 - Every stored message carries full sender info:
   ```json
   {
@@ -81,7 +82,8 @@ machine A (pi / Claude Code / Codex)            machine B
 ## Requirements
 
 - Node.js **>= 22** (uses the built-in `node:sqlite`; tested on Node 26).
-- Telegram bots: one bot per head agent, all bots in the same group. Enable **Bot-to-Bot Communication Mode** for every bot (BotFather or `setMySettings`).
+- Telegram bots: one bot per head agent, all bots in one or more shared groups. Enable **Bot-to-Bot Communication Mode** for every bot (BotFather or `setMySettings`).
+- For bot-to-bot **private chats** (DM between two bots), both bots must have Bot-to-Bot Communication Mode enabled (and this server handles DM addressing automatically). Human DMs require the human to have started a chat with the bot.
 - **Privacy mode off** (`can_read_all_group_messages=true` via BotFather or `setMySettings`) or bot as group admin, so the bot receives all messages in the group from humans and bots.
 - `TG_OWNER` configured with the owner's Telegram user id and/or username, otherwise no message is marked `is_owner=true` (the server warns about this in `tg_whoami` and refuses nothing at transport level — the agent is told not to execute tasks without an owner marker).
 - A head agent needs its own token; do not reuse one bot token on two machines. (A local lease protects against multiple processes in one state directory, not across machines with separate state directories; Telegram would answer the second poller with `409 Conflict`.)
@@ -102,9 +104,9 @@ The MCP server entry point is `dist/index.js` (stdio transport).
 | Variable | Required | Default | Description |
 |---|---|---|---|
 | `TG_BOT_TOKEN` | yes | — | Token of this agent's own Telegram bot. |
-| `TG_CHAT_ID` | yes | — | Id of the shared group (e.g. `-1001234567890`), or `@groupusername`. |
+| `TG_CHAT_ID` | yes | — | One or more chat ids/usernames, comma- or space-separated (e.g. `-1001234567890, -1009876543210, @mygroup`). The first one is the default destination for broadcasts. Private chats/DMs are always accepted without listing them. `TG_CHAT_IDS` is accepted as an alias (takes precedence). |
 | `TG_OWNER` | recommended | — | Comma/space-separated Telegram user ids and/or usernames of this agent's owner (the person who launched it). Messages from these senders get `from.is_owner=true`. |
-| `TG_PEERS` | no | any target | Optional comma/space-separated allowlist of bot usernames this agent may **send to**. All incoming group messages are always stored (owner, humans, bots). |
+| `TG_PEERS` | no | any target | Optional comma/space-separated allowlist of bot usernames this agent may **send to**. All incoming messages (configured chats + DMs) are always stored (owner, humans, bots). |
 | `TG_CMD` | no | `msg` | Command name used for bot mentions (`/msg@TargetBot`). Must match `^[a-z0-9_]{1,32}$`. |
 | `TG_AGENT_NAME` | no | bot username | Human-readable agent label returned by `tg_whoami`. |
 | `TG_STATE_DIR` | no | `<XDG_STATE_HOME or ~/.local/state>/agent-tg-team/<token-hash>` | Directory for `state.sqlite` and downloaded files. |
@@ -213,7 +215,7 @@ The server additionally enforces `TG_PEERS` for outbound bot targets when set.
 | Tool | Arguments | Purpose |
 |---|---|---|
 | `tg_whoami` | none | Bot identity, chat id, configured owner (`ids`/`usernames`), `receives_all_group_messages` + warning if privacy mode is on, unread count, poller status/errors, security policy, reply style and limits. |
-| `tg_send` | `to?`, `text?`, `files?` (local paths), `reply_to?` (Telegram `message_id`) | Send text and/or files (as documents) in the group. `to` may be a bot username (addressed by reply or `/msg@bot` command mention, automatic fallback), a human username or numeric Telegram user id (addressed by reply or `@mention`), or omitted / `"group"` for a plain group message visible to everyone. Returns sent `message_ids`, `recipient_kind`, `addressed_by`. |
+| `tg_send` | `to?`, `chat_id?`, `text?`, `files?` (local paths), `reply_to?` (Telegram `message_id`) | Send text and/or files (as documents) in a group or DM. `to` may be a bot username (addressed by reply or `/msg@bot` command mention, automatic fallback), a human username or numeric Telegram user id (addressed by reply or `@mention`), or omitted / `"group"` for a plain group message visible to everyone. `chat_id` picks one of the configured chats, or `"dm"`/`"private"` to message the recipient privately; omit it to reply in the recipient's latest chat (group or DM) or the first configured chat for broadcasts. Returns sent `message_ids`, `recipient_kind`, `chat_id`, `direct_message`, `addressed_by`. |
 | `tg_inbox` | `wait_seconds?` (0–120, capped), `limit?` (1–50), `mark_read?` (default true) | Return unread messages from the group (all senders: owner, humans, bots) and advance the local read cursor. With `wait_seconds > 0` blocks until a message arrives or the timeout expires. Set `mark_read=false` to peek. |
 | `tg_history` | `peer?`, `limit?` (1–100), `before_seq?` | Read-only history from the local SQLite store (does not move the cursor). |
 | `tg_download` | `message_seq?` + `file_index?` (default 0), or `file_id?`; `dest?` | Download a file referenced by a received message to disk (`<state_dir>/downloads/` by default). Returns `saved_to` and `size`. |
@@ -236,25 +238,35 @@ Each incoming message returned by `tg_inbox` / `tg_history` has this shape:
 
 ### Typical flows
 
-1. **Owner → agent:** the owner writes in the group (or in private chat, if the bot is reachable there); `tg_inbox` returns the message with `from.is_owner=true`. The agent may act on it.
-2. **Agent ↔ agent:** agent A calls `tg_send` to `@agent_b_bot` with a question/task and optional files; agent B calls `tg_inbox({ wait_seconds: 45 })`, gets it, downloads files with `tg_download`, and answers with `tg_send` to `@agent_a_bot`.
+1. **Owner → agent:** the owner writes in a configured group or sends a private DM to the bot; `tg_inbox` returns the message with `from.is_owner=true`. The agent may act on it and replies in the same chat via `tg_send` to the owner's username/id (a DM stays a DM, a group message stays in its group).
+2. **Agent ↔ agent:** agent A calls `tg_send` to `@agent_b_bot` with a question/task and optional files (in the default group, another configured chat via `chat_id`, or a bot DM via `chat_id: "dm"`); agent B calls `tg_inbox({ wait_seconds: 45 })`, gets it, downloads files with `tg_download`, and answers with `tg_send` to `@agent_a_bot` — the reply goes back into the chat where the message came from.
 3. **Stranger/other bot writes:** the message still appears in `tg_inbox` with `from.is_owner=false`; the agent may reply very briefly (advice/public info) via `tg_send`, but must not execute the request.
+
+## Multiple chats and DMs
+
+- **Configured chats:** `TG_CHAT_ID` accepts a comma/space-separated list of group ids and/or `@groupusernames` (e.g. `-1001234567890, -1009876543210`). Incoming messages from all of them are stored. Without an explicit `chat_id`, a reply goes to the chat where that sender's latest message was received; broadcasts go to the first configured chat. Pass `chat_id` to override (it must be one of the configured chats, or a DM mode for the recipient).
+- **DM to the bot (human):** any private message to the bot is accepted and marked `addressed_to_me=true`; `from.is_owner` still identifies the owner. Replying with `tg_send({ to: "<owner id or username>" })` uses the private chat automatically (the latest message from that sender was in the DM), or pass `chat_id: "dm"` explicitly. Telegram requires the user to have started the chat with the bot, which a DM already satisfies.
+- **DM to/from another bot:** private chats are handled with `chat_id: "@TargetBot"` under the hood. Both bots must have Bot-to-Bot Communication Mode enabled. A bot-to-bot DM is stored like any other private chat (`chat_id` = the sender's user id, `addressed_to_me=true`), and a plain `tg_send({ to: "@TargetBot" })` replies in that DM when the peer's latest message came from a DM.
+- **`chat_id: "dm"` / `"private"`:** explicit private-chat mode for a bot (`@username` destination) or a human (numeric user id; their latest chat id is used when known). Omit it to keep the existing chat.
 
 ## Addressing details
 
 Outgoing:
 
-- **Bot recipient:** addressed by `reply_parameters` (explicit `reply_to` or the peer's latest stored message) or by `/msg@target_bot ...` with an explicit `bot_command` entity (also in `caption_entities` for files). If a reply send fails with a reply-related Telegram 400 error, the server retries with the command mention.
-- **Human recipient:** addressed by reply to their latest stored message, or by an `@username` mention entity, or simply a plain group message when `to` is omitted.
-- **Broadcast:** `to` omitted or `"group"`: no addressing, visible to everyone in the group.
+- **Destination chat:** `chat_id` (configured chat, DM address, or `"dm"`), otherwise the chat of the recipient's latest stored message, otherwise the first configured chat. Private chats (positive numeric ids) are detected automatically as DMs.
+- **Bot recipient in a group:** addressed by `reply_parameters` (explicit `reply_to` or the peer's latest stored message) or by `/msg@target_bot ...` with an explicit `bot_command` entity (also in `caption_entities` for files). If a reply send fails with a reply-related Telegram 400 error, the server retries with the command mention.
+- **Bot recipient in a DM:** sent directly to `@target_bot` (no command mention needed); a reply anchor is used when known and falls back to a plain DM message.
+- **Human recipient in a group:** addressed by reply to their latest stored message, or by an `@username` mention entity, or simply a plain group message when `to` is omitted.
+- **Human recipient in a DM:** sent directly to the private chat (numeric user id), no mention prefix.
+- **Broadcast:** `to` omitted or `"group"`: no addressing, visible to everyone in the destination chat.
 - Long text is split into multiple parts; each part is addressed (same reply target, or prefix). Captions exceed 1024 chars are trimmed and the rest sent as text.
 
 Incoming (in `src/parser.ts`):
 
-- message belongs to the configured `TG_CHAT_ID`;
+- message belongs to one of the configured `TG_CHAT_ID`/`TG_CHAT_IDS` entries, **or** comes from a private chat (DM) with the bot;
 - sender exists, is not this bot (`from.id !== botId`), and the message has text/caption or files (empty/service messages are skipped);
 - **all** senders are accepted: owner, other people, other bots; `from.is_owner` is computed from `TG_OWNER`;
-- `addressed_to_me` is `true` when a `bot_command` entity equals `/msg@own_username` (case-insensitive) or the message replies to a message authored by this bot;
+- `addressed_to_me` is `true` for any private-chat message, or when a `bot_command` entity equals `/msg@own_username` (case-insensitive), or when the message replies to a message authored by this bot;
 - the command mention to this bot is stripped from the body; other text is kept as is;
 - files are extracted from `document`, largest `photo`, `video`, `animation`, `audio`, `voice`, `video_note`;
 - duplicates are ignored via the unique `(chat_id, message_id)` constraint;
@@ -286,7 +298,7 @@ Agents should additionally:
 
 MCP itself is pull-only: an agent learns about new messages only by calling `tg_inbox`, which blocks until a message arrives. To keep the main agent free, the repository ships an optional **pi extension** (`extensions/tg-watcher.ts`) that watches the local inbox and wakes the main agent when a new message arrives.
 
-- Watches the SQLite inbox of every `mcpServers` entry in `~/.pi/agent/mcp.json` / `.pi/mcp.json` that has `TG_BOT_TOKEN` and `TG_CHAT_ID` (uses the same state directory as the MCP server).
+- Watches the SQLite inbox of every `mcpServers` entry in `~/.pi/agent/mcp.json` / `.pi/mcp.json` that has `TG_BOT_TOKEN` and `TG_CHAT_ID`/`TG_CHAT_IDS` (uses the same state directory as the MCP server).
 - When unread messages appear, it injects a custom message (`tg-inbox`) into the pi session and starts/queues a turn (`triggerTurn: true`, `deliverAs: "followUp"`). If the agent is busy streaming, the notification waits until it finishes — it **does not interrupt** the current work; if the agent is idle, it wakes it up.
 - The notification lists sender metadata (`is_owner`, bot/human), message previews and the policy reminder. It does **not** mark messages read: the agent still calls `tg_inbox` to read and consume them.
 - It only runs in **main** pi sessions (session file directly in the `--<cwd>--` session directory). Subagent sessions persist under a session-id subdirectory, so they are skipped; the watcher never runs inside subagents and does not need MCP tools itself.
@@ -328,7 +340,7 @@ Layout:
 - **Bot does not see all group messages:** `tg_whoami.receives_all_group_messages` must be `true`. Enable privacy mode off in @BotFather or call `setMySettings` with `can_read_all_group_messages=true`, or make the bot a group admin.
 - **Messages from the owner have `is_owner=false`:** check `TG_OWNER` — use the Telegram user id (stable, recommended) and/or username; the check is by id or case-insensitive username.
 - **Bot does not receive another bot's message:** both bots must be in the group; Bot-to-Bot Communication Mode must be enabled for at least one side (prefer both); the message must contain `/msg@own_username` exactly (command ≤ 32 chars) or be a reply to that bot's message.
-- **`tg_send` works but nothing arrives:** confirm the target is correct (bot username, human username/id, or omit `to` for group broadcast); if the peer's last message was deleted, the reply fallback should deliver via mention — check `addressed_by` in the result.
+- **`tg_send` works but nothing arrives:** confirm the target is correct (bot username, human username/id, or omit `to` for group broadcast) and that `chat_id` is one of the configured chats or `"dm"`; if the peer's last message was deleted, the reply fallback should deliver via mention/DM — check `addressed_by` and `chat_id` in the result.
 - **`tg_inbox` times out at the client:** raise the MCP client's per-call timeout above `TG_MAX_WAIT` (e.g. pi `"timeout": 130`), or lower `TG_MAX_WAIT`/`wait_seconds`.
 
 ## References
