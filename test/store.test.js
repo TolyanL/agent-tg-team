@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { Store } from "../dist/store.js";
 
 function tempStore() {
@@ -10,32 +11,47 @@ function tempStore() {
   return { store: new Store(dir), dir };
 }
 
-const msg = (id, from = "source_bot", text = "hi") => ({
+const msg = (id, overrides = {}) => ({
   chat_id: "-100123",
   message_id: id,
   from_id: 200,
-  from_username: from,
+  from_username: "source_bot",
+  from_first_name: "Source",
+  from_is_bot: true,
+  is_owner: false,
+  addressed_to_me: true,
   date: 1700000000 + id,
-  text,
+  text: "hi",
   files: [],
   reply_to: null,
+  ...overrides,
 });
 
-test("deduplicates incoming messages by chat_id+message_id", () => {
+test("deduplicates incoming messages by chat_id+message_id and keeps sender metadata", () => {
   const { store } = tempStore();
   const first = store.insertMessage(msg(1));
   assert.equal(typeof first, "number");
   assert.equal(store.insertMessage(msg(1)), null);
-  const second = store.insertMessage(msg(2));
+  const second = store.insertMessage(
+    msg(2, { from_id: 300, from_username: "tolyan", from_is_bot: false, is_owner: true, addressed_to_me: false }),
+  );
   assert.equal(typeof second, "number");
   assert.ok(second > first);
+  const rows = store.history({ limit: 10 });
+  assert.equal(rows.length, 2);
+  assert.equal(rows[0].from_username, "source_bot");
+  assert.equal(rows[0].from_is_bot, true);
+  assert.equal(rows[1].from_is_bot, false);
+  assert.equal(rows[1].is_owner, true);
+  assert.equal(rows[1].addressed_to_me, false);
+  assert.equal(rows[1].from_first_name, "Source");
   store.close();
 });
 
 test("cursor controls unread messages and history is read-only", () => {
   const { store } = tempStore();
-  store.insertMessage(msg(1, "a_bot", "one"));
-  store.insertMessage(msg(2, "b_bot", "two"));
+  store.insertMessage(msg(1, { from_username: "a_bot" }));
+  store.insertMessage(msg(2, { from_username: "b_bot" }));
   assert.equal(store.unreadCount(), 2);
   const unread = store.listUnread(10);
   assert.equal(unread.length, 2);
@@ -43,7 +59,8 @@ test("cursor controls unread messages and history is read-only", () => {
   assert.equal(store.unreadCount(), 1);
   assert.equal(store.history({ limit: 10 }).length, 2);
   assert.equal(store.history({ peer: "@a_bot", limit: 10 }).length, 1);
-  assert.equal(store.latestFromPeer("b_bot").message_id, 2);
+  assert.equal(store.latestFromSender({ username: "b_bot" }).message_id, 2);
+  assert.equal(store.latestFromSender({ id: 200 }).message_id, 2);
   store.close();
 });
 
@@ -60,5 +77,33 @@ test("lease with dead pid can be taken over", () => {
   const { store } = tempStore();
   store.tryAcquireLease("dead-owner", 99999999, 60_000);
   assert.equal(store.tryAcquireLease("new-owner", process.pid, 60_000), true);
+  store.close();
+});
+
+test("migrates a v0.1 database that lacks sender/owner columns", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "agent-tg-team-migrate-"));
+  const db = new DatabaseSync(path.join(dir, "state.sqlite"));
+  db.exec(`
+    CREATE TABLE messages (
+      seq INTEGER PRIMARY KEY AUTOINCREMENT,
+      chat_id TEXT NOT NULL,
+      message_id INTEGER NOT NULL,
+      from_id INTEGER NOT NULL,
+      from_username TEXT NOT NULL,
+      date INTEGER NOT NULL,
+      text TEXT NOT NULL,
+      files TEXT NOT NULL,
+      reply_to TEXT,
+      received_at INTEGER NOT NULL,
+      UNIQUE(chat_id, message_id)
+    );
+  `);
+  db.close();
+  const store = new Store(dir);
+  const seq = store.insertMessage(msg(5, { is_owner: true, from_is_bot: false, addressed_to_me: false }));
+  assert.equal(typeof seq, "number");
+  const rows = store.history({ limit: 5 });
+  assert.equal(rows[0].is_owner, true);
+  assert.equal(rows[0].from_is_bot, false);
   store.close();
 });

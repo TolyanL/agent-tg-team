@@ -7,7 +7,7 @@ const ctx = {
   botUsername: "target_bot",
   chatId: "-100123",
   command: "msg",
-  peers: ["source_bot", "other_bot"],
+  owners: { ids: [300], usernames: ["tolyan"] },
 };
 
 function update(overrides = {}) {
@@ -17,7 +17,7 @@ function update(overrides = {}) {
       message_id: 10,
       date: 1700000000,
       chat: { id: -100123, type: "group" },
-      from: { id: 200, is_bot: true, username: "source_bot" },
+      from: { id: 200, is_bot: true, username: "source_bot", first_name: "Source Bot" },
       text: "/msg@target_bot hello there",
       entities: [{ type: "bot_command", offset: 0, length: 15 }],
       ...overrides,
@@ -25,11 +25,23 @@ function update(overrides = {}) {
   };
 }
 
+function human(overrides = {}) {
+  return update({
+    from: { id: 300, is_bot: false, username: "tolyan", first_name: "Timofey" },
+    text: "please fix the issue",
+    entities: [],
+    ...overrides,
+  });
+}
+
 test("accepts command mention addressed to this bot and strips it", () => {
   const res = parseUpdate(update(), ctx);
   assert.equal(res.type, "message");
   assert.equal(res.message.text, "hello there");
   assert.equal(res.message.from_username, "source_bot");
+  assert.equal(res.message.from_is_bot, true);
+  assert.equal(res.message.addressed_to_me, true);
+  assert.equal(res.message.is_owner, false);
   assert.equal(res.message.message_id, 10);
 });
 
@@ -41,45 +53,64 @@ test("accepts reply to this bot's message", () => {
       reply_to_message: {
         message_id: 7,
         from: { id: 100, is_bot: true, username: "target_bot" },
+        text: "original",
       },
     }),
     ctx,
   );
   assert.equal(res.type, "message");
   assert.equal(res.message.text, "just a reply");
+  assert.equal(res.message.addressed_to_me, true);
   assert.equal(res.message.reply_to.message_id, 7);
+  assert.equal(res.message.reply_to.text, "original");
 });
 
-test("ignores command addressed to another bot", () => {
+test("accepts unaddressed bot messages from the group", () => {
   const res = parseUpdate(
-    update({
-      text: "/msg@other_bot hi",
-      entities: [{ type: "bot_command", offset: 0, length: 14 }],
-    }),
+    update({ text: "/msg@other_bot hi", entities: [{ type: "bot_command", offset: 0, length: 14 }] }),
     ctx,
   );
-  assert.equal(res.type, "ignore");
+  assert.equal(res.type, "message");
+  assert.equal(res.message.addressed_to_me, false);
+  assert.equal(res.message.text, "/msg@other_bot hi");
 });
 
-test("ignores unaddressed bot message", () => {
-  const res = parseUpdate(update({ text: "broadcast to all bots", entities: [] }), ctx);
-  assert.equal(res.type, "ignore");
-});
+test("accepts owners and other humans, marking is_owner", () => {
+  const ownerById = parseUpdate(human(), ctx);
+  assert.equal(ownerById.type, "message");
+  assert.equal(ownerById.message.from_is_bot, false);
+  assert.equal(ownerById.message.is_owner, true);
+  assert.equal(ownerById.message.from_first_name, "Timofey");
 
-test("ignores humans", () => {
-  const res = parseUpdate(
-    update({ from: { id: 300, is_bot: false, username: "human" }, entities: [] }),
+  const ownerByUsername = parseUpdate(
+    human({ from: { id: 999, is_bot: false, username: "TOLYAN", first_name: "T" } }),
     ctx,
   );
-  assert.equal(res.type, "ignore");
-});
+  assert.equal(ownerByUsername.message.is_owner, true);
 
-test("ignores unknown bot when peers whitelist is set", () => {
-  const res = parseUpdate(
-    update({ from: { id: 400, is_bot: true, username: "stranger_bot" } }),
+  const stranger = parseUpdate(
+    human({ from: { id: 301, is_bot: false, username: "stranger", first_name: "S" } }),
     ctx,
   );
-  assert.equal(res.type, "ignore");
+  assert.equal(stranger.message.is_owner, false);
+
+  const noUsername = parseUpdate(
+    human({ from: { id: 302, is_bot: false, first_name: "NoName" } }),
+    ctx,
+  );
+  assert.equal(noUsername.type, "message");
+  assert.equal(noUsername.message.from_username, "");
+  assert.equal(noUsername.message.is_owner, false);
+});
+
+test("stores unknown bots too (peer whitelist no longer filters inbox)", () => {
+  const res = parseUpdate(
+    update({ from: { id: 400, is_bot: true, username: "stranger_bot", first_name: "Strange" } }),
+    ctx,
+  );
+  assert.equal(res.type, "message");
+  assert.equal(res.message.from_username, "stranger_bot");
+  assert.equal(res.message.is_owner, false);
 });
 
 test("ignores own messages", () => {
@@ -93,6 +124,14 @@ test("ignores own messages", () => {
 test("ignores messages from another chat", () => {
   const res = parseUpdate(update({ chat: { id: -999 } }), ctx);
   assert.equal(res.type, "ignore");
+});
+
+test("ignores senderless and empty service messages", () => {
+  assert.equal(parseUpdate(update({ from: undefined }), ctx).type, "ignore");
+  assert.equal(
+    parseUpdate(update({ text: "", entities: [], new_chat_members: [{ id: 1 }] }), ctx).type,
+    "ignore",
+  );
 });
 
 test("extracts caption command and files", () => {
@@ -114,6 +153,7 @@ test("extracts caption command and files", () => {
   );
   assert.equal(res.type, "message");
   assert.equal(res.message.text, "see file");
+  assert.equal(res.message.addressed_to_me, true);
   assert.equal(res.message.files[0].name, "report.pdf");
   assert.equal(res.message.files[0].kind, "document");
 });
