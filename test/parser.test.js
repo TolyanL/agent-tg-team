@@ -5,9 +5,9 @@ import { parseUpdate, extractFiles, mentionedBotInCommand } from "../dist/parser
 const ctx = {
   botId: 100,
   botUsername: "target_bot",
-  chatId: "-100123",
+  chatIds: ["-100123", "-100456"],
   command: "msg",
-  owners: { ids: [300], usernames: ["tolyan"] },
+  owners: { ids: [300, 5056802898], usernames: ["tolyan", "t0lyanthegreat"] },
 };
 
 function update(overrides = {}) {
@@ -121,9 +121,75 @@ test("ignores own messages", () => {
   assert.equal(res.type, "ignore");
 });
 
-test("ignores messages from another chat", () => {
+test("ignores messages from unconfigured groups", () => {
   const res = parseUpdate(update({ chat: { id: -999 } }), ctx);
   assert.equal(res.type, "ignore");
+});
+
+test("accepts messages from any configured chat id", () => {
+  const res = parseUpdate(
+    update({
+      chat: { id: -100456, type: "supergroup", title: "Second group" },
+      text: "/msg@target_bot second group",
+    }),
+    ctx,
+  );
+  assert.equal(res.type, "message");
+  assert.equal(res.message.chat_id, "-100456");
+  assert.equal(res.message.text, "second group");
+});
+
+test("accepts private chats (DMs) without a mention and marks them addressed", () => {
+  const ownerDm = parseUpdate(
+    {
+      message: {
+        message_id: 50,
+        date: 1700000000,
+        chat: { id: 5056802898, type: "private" },
+        from: { id: 5056802898, is_bot: false, username: "t0lyanthegreat", first_name: "Timofey" },
+        text: "привет в личке",
+      },
+    },
+    ctx,
+  );
+  assert.equal(ownerDm.type, "message");
+  assert.equal(ownerDm.message.chat_id, "5056802898");
+  assert.equal(ownerDm.message.text, "привет в личке");
+  assert.equal(ownerDm.message.addressed_to_me, true);
+  assert.equal(ownerDm.message.is_owner, true);
+
+  const strangerDm = parseUpdate(
+    {
+      message: {
+        message_id: 51,
+        date: 1700000000,
+        chat: { id: 777, type: "private" },
+        from: { id: 777, is_bot: false, first_name: "Stranger" },
+        text: "help me",
+      },
+    },
+    ctx,
+  );
+  assert.equal(strangerDm.type, "message");
+  assert.equal(strangerDm.message.addressed_to_me, true);
+  assert.equal(strangerDm.message.is_owner, false);
+
+  const botDm = parseUpdate(
+    {
+      message: {
+        message_id: 52,
+        date: 1700000000,
+        chat: { id: 200, type: "private" },
+        from: { id: 200, is_bot: true, username: "source_bot", first_name: "Source" },
+        text: "agent-to-agent dm",
+      },
+    },
+    ctx,
+  );
+  assert.equal(botDm.type, "message");
+  assert.equal(botDm.message.from_is_bot, true);
+  assert.equal(botDm.message.addressed_to_me, true);
+  assert.equal(botDm.message.is_owner, false);
 });
 
 test("ignores senderless and empty service messages", () => {
