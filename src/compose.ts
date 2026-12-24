@@ -3,18 +3,33 @@ import { normalizeUsername } from "./config.js";
 export const MAX_MESSAGE_LENGTH = 4096;
 export const MAX_CAPTION_LENGTH = 1024;
 
+export interface AddressPrefix {
+  text: string;
+  entityType: "bot_command" | "mention";
+}
+
+export interface OutgoingEntity {
+  type: "bot_command" | "mention";
+  offset: number;
+  length: number;
+}
+
 export interface OutgoingPart {
   text: string;
-  entities?: Array<{ type: "bot_command"; offset: number; length: number }>;
+  entities?: OutgoingEntity[];
   replyTo?: number;
 }
 
-export function mentionPrefix(command: string, target: string): string {
-  return `/${command}@${normalizeUsername(target)}`;
+export function botPrefix(command: string, target: string): AddressPrefix {
+  return { text: `/${command}@${normalizeUsername(target)}`, entityType: "bot_command" };
 }
 
-export function entityForPrefix(prefix: string): OutgoingPart["entities"] {
-  return [{ type: "bot_command", offset: 0, length: prefix.length }];
+export function humanPrefix(username: string): AddressPrefix {
+  return { text: `@${normalizeUsername(username)}`, entityType: "mention" };
+}
+
+export function entityForPrefix(prefix: AddressPrefix): OutgoingEntity[] {
+  return [{ type: prefix.entityType, offset: 0, length: prefix.text.length }];
 }
 
 function safeCut(text: string, maxLen: number): number {
@@ -49,10 +64,9 @@ export function splitText(text: string, maxLen: number): string[] {
 
 export function planTextParts(opts: {
   text: string;
-  command: string;
-  target: string;
   useReply: boolean;
   replyTo?: number;
+  prefix?: AddressPrefix | null;
   maxLen?: number;
 }): OutgoingPart[] {
   const maxLen = opts.maxLen ?? MAX_MESSAGE_LENGTH;
@@ -61,10 +75,13 @@ export function planTextParts(opts: {
   if (opts.useReply) {
     return splitText(text, maxLen).map((chunk) => ({ text: chunk, replyTo: opts.replyTo }));
   }
-  const prefix = mentionPrefix(opts.command, opts.target);
-  const budget = Math.max(200, maxLen - prefix.length - 1);
+  if (!opts.prefix) {
+    return splitText(text, maxLen).map((chunk) => ({ text: chunk }));
+  }
+  const prefix = opts.prefix;
+  const budget = Math.max(200, maxLen - prefix.text.length - 1);
   return splitText(text, budget).map((chunk) => ({
-    text: `${prefix} ${chunk}`,
+    text: `${prefix.text} ${chunk}`,
     entities: entityForPrefix(prefix),
   }));
 }
@@ -79,18 +96,21 @@ export function takeCaptionText(text: string, budget: number): { part: string; r
 
 export function planCaption(opts: {
   text: string;
-  command: string;
-  target: string;
   useReply: boolean;
-}): { caption?: string; entities?: OutgoingPart["entities"]; rest: string; part: string } {
+  prefix?: AddressPrefix | null;
+}): { caption?: string; entities?: OutgoingEntity[]; rest: string; part: string } {
   const text = opts.text.trim();
   if (opts.useReply) {
     const { part, rest } = takeCaptionText(text, MAX_CAPTION_LENGTH);
     return { caption: part || undefined, rest, part };
   }
-  const prefix = mentionPrefix(opts.command, opts.target);
-  const budget = MAX_CAPTION_LENGTH - prefix.length - 1;
-  const { part, rest } = takeCaptionText(text, budget);
-  const caption = part ? `${prefix} ${part}` : prefix;
-  return { caption, entities: entityForPrefix(prefix), rest, part };
+  if (opts.prefix) {
+    const prefix = opts.prefix;
+    const budget = MAX_CAPTION_LENGTH - prefix.text.length - 1;
+    const { part, rest } = takeCaptionText(text, budget);
+    const caption = part ? `${prefix.text} ${part}` : prefix.text;
+    return { caption, entities: entityForPrefix(prefix), rest, part };
+  }
+  const { part, rest } = takeCaptionText(text, MAX_CAPTION_LENGTH);
+  return { caption: part || undefined, rest, part };
 }

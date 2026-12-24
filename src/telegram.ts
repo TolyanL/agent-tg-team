@@ -84,7 +84,7 @@ export class Telegram {
     return this.request<T>(method, { body: JSON.stringify(params) });
   }
 
-  async getMe(): Promise<{ id: number; username?: string; is_bot: boolean }> {
+  async getMe(): Promise<{ id: number; username?: string; is_bot: boolean; can_read_all_group_messages?: boolean }> {
     return this.call("getMe");
   }
 
