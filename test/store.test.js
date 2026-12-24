@@ -13,6 +13,9 @@ function tempStore() {
 
 const msg = (id, overrides = {}) => ({
   chat_id: "-100123",
+  chat_type: "supergroup",
+  chat_title: "Agents group",
+  chat_username: "",
   message_id: id,
   from_id: 200,
   from_username: "source_bot",
@@ -40,6 +43,9 @@ test("deduplicates incoming messages by chat_id+message_id and keeps sender meta
   const rows = store.history({ limit: 10 });
   assert.equal(rows.length, 2);
   assert.equal(rows[0].from_username, "source_bot");
+  assert.equal(rows[0].chat_id, "-100123");
+  assert.equal(rows[0].chat_type, "supergroup");
+  assert.equal(rows[0].chat_title, "Agents group");
   assert.equal(rows[0].from_is_bot, true);
   assert.equal(rows[1].from_is_bot, false);
   assert.equal(rows[1].is_owner, true);
@@ -105,5 +111,6 @@ test("migrates a v1.0 database that lacks sender/owner columns", () => {
   const rows = store.history({ limit: 5 });
   assert.equal(rows[0].is_owner, true);
   assert.equal(rows[0].from_is_bot, false);
+  assert.equal(rows[0].chat_type, "supergroup");
   store.close();
 });

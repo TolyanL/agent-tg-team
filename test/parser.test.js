@@ -39,6 +39,7 @@ test("accepts command mention addressed to this bot and strips it", () => {
   assert.equal(res.type, "message");
   assert.equal(res.message.text, "hello there");
   assert.equal(res.message.from_username, "source_bot");
+  assert.equal(res.message.chat_type, "group");
   assert.equal(res.message.from_is_bot, true);
   assert.equal(res.message.addressed_to_me, true);
   assert.equal(res.message.is_owner, false);
@@ -136,6 +137,8 @@ test("accepts messages from any configured chat id", () => {
   );
   assert.equal(res.type, "message");
   assert.equal(res.message.chat_id, "-100456");
+  assert.equal(res.message.chat_type, "supergroup");
+  assert.equal(res.message.chat_title, "Second group");
   assert.equal(res.message.text, "second group");
 });
 
@@ -154,6 +157,8 @@ test("accepts private chats (DMs) without a mention and marks them addressed", (
   );
   assert.equal(ownerDm.type, "message");
   assert.equal(ownerDm.message.chat_id, "5056802898");
+  assert.equal(ownerDm.message.chat_type, "private");
+  assert.equal(ownerDm.message.chat_title, "");
   assert.equal(ownerDm.message.text, "привет в личке");
   assert.equal(ownerDm.message.addressed_to_me, true);
   assert.equal(ownerDm.message.is_owner, true);
