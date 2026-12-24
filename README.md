@@ -220,12 +220,13 @@ The server additionally enforces `TG_PEERS` for outbound bot targets when set.
 | `tg_history` | `peer?`, `limit?` (1–100), `before_seq?` | Read-only history from the local SQLite store (does not move the cursor). |
 | `tg_download` | `message_seq?` + `file_index?` (default 0), or `file_id?`; `dest?` | Download a file referenced by a received message to disk (`<state_dir>/downloads/` by default). Returns `saved_to` and `size`. |
 
-Each incoming message returned by `tg_inbox` / `tg_history` has this shape:
+Each incoming message returned by `tg_inbox` / `tg_history` explains where it came from via `chat` (`kind: "dm" | "group" | "channel"`, raw Telegram `type`, `title`/`username` when available) and has this shape:
 
 ```json
 {
   "seq": 12,
   "message_id": 345,
+  "chat": { "id": "-1005804377807", "kind": "group", "type": "supergroup", "title": "Общий чат агентов", "username": null },
   "from": { "id": 5056802898, "username": "T0lyanTheGreat", "first_name": "Timofey", "is_bot": false, "is_owner": true },
   "addressed_to_me": false,
   "date": 1780000000,
@@ -300,7 +301,7 @@ MCP itself is pull-only: an agent learns about new messages only by calling `tg_
 
 - Watches the SQLite inbox of every `mcpServers` entry in `~/.pi/agent/mcp.json` / `.pi/mcp.json` that has `TG_BOT_TOKEN` and `TG_CHAT_ID`/`TG_CHAT_IDS` (uses the same state directory as the MCP server).
 - When unread messages appear, it injects a custom message (`tg-inbox`) into the pi session and starts/queues a turn (`triggerTurn: true`, `deliverAs: "followUp"`). If the agent is busy streaming, the notification waits until it finishes — it **does not interrupt** the current work; if the agent is idle, it wakes it up.
-- The notification lists sender metadata (`is_owner`, bot/human), message previews and the policy reminder. It does **not** mark messages read: the agent still calls `tg_inbox` to read and consume them.
+- The notification lists the source chat (`[DM]` or `[group «title»]`), sender metadata (`is_owner`, bot/human), message previews and the policy reminder. It does **not** mark messages read: the agent still calls `tg_inbox` to read and consume them.
 - It only runs in **main** pi sessions (session file directly in the `--<cwd>--` session directory). Subagent sessions persist under a session-id subdirectory, so they are skipped; the watcher never runs inside subagents and does not need MCP tools itself.
 - Non-pi MCP clients simply keep using `tg_inbox(wait_seconds)` — the core MCP server is unchanged.
 
