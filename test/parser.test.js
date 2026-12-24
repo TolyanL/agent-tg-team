@@ -55,6 +55,7 @@ test("accepts reply to this bot's message", () => {
         message_id: 7,
         from: { id: 100, is_bot: true, username: "target_bot" },
         text: "original",
+        document: { file_id: "doc1", file_name: "context.pdf", mime_type: "application/pdf", file_size: 42 },
       },
     }),
     ctx,
@@ -64,6 +65,9 @@ test("accepts reply to this bot's message", () => {
   assert.equal(res.message.addressed_to_me, true);
   assert.equal(res.message.reply_to.message_id, 7);
   assert.equal(res.message.reply_to.text, "original");
+  assert.equal(res.message.reply_to.files.length, 1);
+  assert.equal(res.message.reply_to.files[0].name, "context.pdf");
+  assert.equal(res.message.reply_to.files[0].file_id, "doc1");
 });
 
 test("accepts unaddressed bot messages from the group", () => {
