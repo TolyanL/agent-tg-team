@@ -4,6 +4,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { z } from "zod";
 import { ConfigError, loadConfig, sendArgsShape } from "./config.js";
 import { Runtime, SECURITY_POLICY } from "./runtime.js";
+import { WATCH_FILTERS } from "./watch-filter.js";
 
 let config;
 try {
@@ -26,7 +27,8 @@ const server = new McpServer(
     instructions:
       `Telegram agent-to-agent bridge in the shared group. ` +
       `Every incoming message includes from.id, from.username, from.first_name, from.is_bot and from.is_owner, plus addressed_to_me. ` +
-      SECURITY_POLICY,
+      SECURITY_POLICY +
+      " If Telegram notifications become spammy, call tg_watch_filter to narrow or temporarily mute them.",
   },
 );
 
@@ -115,6 +117,37 @@ server.registerTool(
   async (args) => {
     try {
       return jsonResult(await runtime.inbox(args));
+    } catch (err) {
+      return fail(err);
+    }
+  },
+);
+
+server.registerTool(
+  "tg_watch_filter",
+  {
+    title: "Set watcher notification filter",
+    description:
+      "Control which incoming Telegram messages wake this agent in the pi watcher (notifications only; tg_inbox still returns every stored message). " +
+      "Use it yourself when notifications become spammy: relevant = owner + addressed to this bot + DMs, owner = owner messages only, addressed = addressed/DM only, off = no notifications at all, all = every message. " +
+      "Pass filter \"default\" to clear the override and return to the project config filter. Optional duration_seconds temporarily applies the filter (e.g. off for 600 seconds), after which the project default resumes.",
+    inputSchema: {
+      filter: z
+        .enum([...WATCH_FILTERS, "default"] as [string, ...string[]])
+        .describe("Notification filter mode, or \"default\" to clear the override and use the project config."),
+      duration_seconds: z
+        .number()
+        .int()
+        .min(0)
+        .max(86400)
+        .optional()
+        .describe("Optional temporary duration in seconds (max 24h). After it expires the project config filter applies again."),
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  },
+  async (args) => {
+    try {
+      return jsonResult(await runtime.setWatchFilter(args as { filter: any; duration_seconds?: number }));
     } catch (err) {
       return fail(err);
     }

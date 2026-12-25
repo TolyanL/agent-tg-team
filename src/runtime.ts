@@ -12,6 +12,11 @@ import {
 } from "./compose.js";
 import { parseUpdate } from "./parser.js";
 import { Store, type StoredMessage } from "./store.js";
+import {
+  WATCH_FILTERS,
+  parseWatchFilterOverride,
+  type WatchFilter,
+} from "./watch-filter.js";
 import { Telegram, TelegramError } from "./telegram.js";
 
 const MAX_CLOUD_FILE_BYTES = 20 * 1024 * 1024;
@@ -610,6 +615,33 @@ export class Runtime {
     return { saved_to: destPath, size, name: baseName };
   }
 
+  async setWatchFilter(args: {
+    filter: WatchFilter | "default";
+    duration_seconds?: number;
+  }): Promise<Record<string, unknown>> {
+    await this.ready();
+    if (args.filter === "default") {
+      this.store.deleteState("watch_filter");
+      return { ok: true, filter: "default", until: null, note: "Watcher filter override cleared; falls back to the project config filter." };
+    }
+    if (!(WATCH_FILTERS as readonly string[]).includes(args.filter)) {
+      throw new ToolError(`Invalid filter "${args.filter}". Use one of: ${WATCH_FILTERS.join(", ")}, default.`);
+    }
+    const duration = args.duration_seconds;
+    if (duration !== undefined && (!Number.isFinite(duration) || duration < 0 || duration > 86400)) {
+      throw new ToolError("duration_seconds must be between 0 and 86400 (24h).");
+    }
+    const until = duration && duration > 0 ? Date.now() + duration * 1000 : undefined;
+    const override = until !== undefined ? { filter: args.filter, until } : { filter: args.filter };
+    this.store.setState("watch_filter", JSON.stringify(override));
+    return {
+      ok: true,
+      filter: args.filter,
+      until: until !== undefined ? new Date(until).toISOString() : null,
+      note: "Watcher notifications filter updated for this bot's inbox. tg_inbox still returns all messages.",
+    };
+  }
+
   async whoami(): Promise<Record<string, unknown>> {
     await this.ready();
     const me = this.identity();
@@ -624,6 +656,7 @@ export class Runtime {
       }
     }
     const configured = ownersConfigured(this.config.owners);
+    const watchOverride = parseWatchFilterOverride(this.store.getState("watch_filter"), Date.now());
     return {
       agent: this.config.agentName || me.username,
       bot_id: me.id,
@@ -648,6 +681,7 @@ export class Runtime {
       poller: leaseOwner === this.config.ownerId ? "active" : "follower",
       poller_error: pollerError,
       state_dir: this.config.stateDir,
+      watch_filter_override: watchOverride,
       policy: SECURITY_POLICY,
       style: "Keep every outgoing Telegram message extremely short (1-2 sentences); send only when addressed or when you have new actionable information, never acknowledgements/greetings/status-only pings.",
       limits: {
