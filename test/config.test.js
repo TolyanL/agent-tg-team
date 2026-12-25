@@ -29,6 +29,15 @@ test("requires at least one chat id", () => {
   assert.throws(() => loadConfig({ TG_BOT_TOKEN: "123:abc", HOME: "/tmp" }), /TG_CHAT_ID is required/);
 });
 
+test("parses send dedupe window", () => {
+  const cfg = loadConfig({ ...baseEnv });
+  assert.equal(cfg.sendDedupeSec, 60);
+  const off = loadConfig({ ...baseEnv, TG_SEND_DEDUPE_SEC: "0" });
+  assert.equal(off.sendDedupeSec, 0);
+  const custom = loadConfig({ ...baseEnv, TG_SEND_DEDUPE_SEC: "120" });
+  assert.equal(custom.sendDedupeSec, 120);
+});
+
 test("parses owners by numeric id and username and matches case-insensitively", () => {
   const cfg = loadConfig({ ...baseEnv, TG_OWNER: "5056802898, @T0lyanTheGreat" });
   assert.deepEqual(cfg.owners, { ids: [5056802898], usernames: ["t0lyanthegreat"] });

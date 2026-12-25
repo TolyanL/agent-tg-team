@@ -118,6 +118,30 @@ test("stores unknown bots too (peer whitelist no longer filters inbox)", () => {
   assert.equal(res.message.is_owner, false);
 });
 
+test("marks plain @username mentions as addressed_to_me", () => {
+  const withEntity = parseUpdate(
+    update({
+      text: "@target_bot please look",
+      entities: [{ type: "mention", offset: 0, length: 11 }],
+    }),
+    ctx,
+  );
+  assert.equal(withEntity.type, "message");
+  assert.equal(withEntity.message.addressed_to_me, true);
+  assert.equal(withEntity.message.text, "@target_bot please look");
+
+  const byText = parseUpdate(update({ text: "hey @target_bot!", entities: [] }), ctx);
+  assert.equal(byText.type, "message");
+  assert.equal(byText.message.addressed_to_me, true);
+
+  const otherMention = parseUpdate(
+    update({ text: "@someone_else hi", entities: [{ type: "mention", offset: 0, length: 14 }] }),
+    ctx,
+  );
+  assert.equal(otherMention.type, "message");
+  assert.equal(otherMention.message.addressed_to_me, false);
+});
+
 test("ignores own messages", () => {
   const res = parseUpdate(
     update({ from: { id: 100, is_bot: true, username: "target_bot" } }),
