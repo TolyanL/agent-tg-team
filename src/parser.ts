@@ -73,6 +73,22 @@ export function mentionedBotInCommand(
   return null;
 }
 
+export function mentionedBotByMention(
+  text: string,
+  entities: Entity[] | undefined,
+  botUsername: string,
+): boolean {
+  const own = normalizeUsername(botUsername);
+  for (const entity of entities ?? []) {
+    if (entity.type !== "mention") continue;
+    const raw = text.slice(entity.offset, entity.offset + entity.length);
+    if (normalizeUsername(raw) === own) return true;
+  }
+  if (!own) return false;
+  const escaped = own.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(^|\\s)@${escaped}(?![a-zA-Z0-9_])`, "i").test(text);
+}
+
 export function stripCommand(text: string, span: { start: number; end: number }): string {
   return (text.slice(0, span.start) + text.slice(span.end)).trim();
 }
@@ -153,7 +169,8 @@ export function parseUpdate(
   const commandSpan = mentionedBotInCommand(baseText, entities, ctx.botUsername);
   const replyToRaw = message.reply_to_message;
   const replyToSelf = replyToRaw?.from?.id === ctx.botId;
-  const addressed = isPrivate || Boolean(commandSpan) || replyToSelf;
+  const mentioned = mentionedBotByMention(baseText, entities, ctx.botUsername);
+  const addressed = isPrivate || Boolean(commandSpan) || mentioned || replyToSelf;
 
   const text = commandSpan ? stripCommand(baseText, commandSpan) : baseText.trim();
   const fromUsername = normalizeUsername(from.username ?? "");
