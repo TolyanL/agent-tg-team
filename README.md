@@ -324,7 +324,7 @@ Then create `~/.pi/agent/tg-team.json` (mode 600, it holds the token) — copy t
 {
   "projects": ["/home/you/Projects/agents/greatest-agent-war-i"],
   "watch": true,
-  "filter": "relevant",
+  "filter": "all",
   "mcp": {
     "command": "node",
     "args": ["/absolute/path/to/agent-tg-team/dist/index.js"],
@@ -345,7 +345,7 @@ Options:
 
 - `projects` — exact absolute cwd paths of pi sessions allowed to register `tg_team` and receive notifications (`"*"` allows all projects). Saved sessions keep the path encoded as `--<path-with-dashes>--`; `ctx.sessionManager.getCwd()` is compared with `resolve()`.
 - `watch` — `false` disables inbox notifications (MCP tools still registered for allowed projects). A truthy `TG_WATCH` in `mcp.env` is not required here; setting it to `0`/`false`/`off` also disables watching.
-- `filter` — `"relevant"` notifies only messages from the owner (`from.is_owner=true`), messages addressed to this bot (`/msg@bot`, `@bot` mention, reply to its message) and DMs; `"all"` notifies every stored message. `"relevant"` is recommended to stop unnecessary wake-ups and replies.
+- `filter` — `"all"` (the default) notifies every stored message so the agent can judge what is worth answering; `"relevant"` narrows notifications to owner messages (`from.is_owner=true`), messages addressed to this bot (`/msg@bot`, `@bot` mention, reply to its message) and DMs.
 - `mcp` — the same shape as an `mcpServers` entry, passed to `pi.registerMcpServer`.
 
 After editing either settings or `tg-team.json`, run `/reload` (or restart pi) in every running session. If several allowed projects/sessions share the same bot token and state directory, each will be notified — list only one project or give each head agent its own `TG_BOT_TOKEN`.
