@@ -26,6 +26,7 @@ Tests import from `dist/`, so always rebuild before running tests (`npm test` do
 | `src/parser.ts` | Incoming update parsing: all group messages (humans, bots), sender/owner metadata, self mention/reply detection, caption commands, file extraction. |
 | `src/compose.ts` | Bot command (`/cmd@bot`) and human (`@user`) prefixes, entities, safe splitting, caption planning. |
 | `src/store.ts` | SQLite (`node:sqlite`, WAL): inbox, cursor, history, poller lease, schema migration. |
+| `src/watch-filter.ts` | Shared watcher filter types/logic (runtime `tg_watch_filter` tool + pi watcher extension). |
 | `src/runtime.ts` | Poller loop, recipient resolution, send + fallback logic, rate limiting, security policy text, tool operations. |
 | `src/index.ts` | MCP server (`@modelcontextprotocol/sdk`), tool registration, stdio lifecycle. |
 | `extensions/tg-watcher.ts` | Optional pi extension: registers `tg_team` MCP server only for allowlisted projects (`~/.pi/agent/tg-team.json`) and injects inbox notifications into main pi sessions (never subagents). |
@@ -75,8 +76,8 @@ The server cannot distinguish a head agent from a subagent (same env inherited).
 ## Testing expectations
 
 - Pure logic goes in `parser.ts` / `compose.ts` and gets unit tests in `test/`.
-- Any behavior change to parsing, composition, store schema or MCP tool list must update/add tests. Run `npm test` before committing (currently 28 tests).
-- `test/mcp-smoke.test.js` spawns `dist/index.js` over stdio with fake env and checks the five tool names.
+- Any behavior change to parsing, composition, store schema or MCP tool list must update/add tests. Run `npm test` before committing (currently 39 tests).
+- `test/mcp-smoke.test.js` spawns `dist/index.js` over stdio with fake env and checks the six tool names.
 
 ## Style and commits
 

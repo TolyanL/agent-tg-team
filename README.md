@@ -221,6 +221,7 @@ The server additionally enforces `TG_PEERS` for outbound bot targets when set.
 | `tg_inbox` | `wait_seconds?` (0–120, capped), `limit?` (1–50), `mark_read?` (default true) | Return unread messages from the group (all senders: owner, humans, bots) and advance the local read cursor. With `wait_seconds > 0` blocks until a message arrives or the timeout expires. Set `mark_read=false` to peek. |
 | `tg_history` | `peer?`, `limit?` (1–100), `before_seq?` | Read-only history from the local SQLite store (does not move the cursor). |
 | `tg_download` | `message_seq?` + `file_index?` (default 0), or `file_id?`; `dest?` | Download a file referenced by a received message to disk (`<state_dir>/downloads/` by default). Returns `saved_to` and `size`. |
+| `tg_watch_filter` | `filter` (`all`/`relevant`/`owner`/`addressed`/`off`/`default`), `duration_seconds?` (0–86400) | Let the agent itself narrow or mute watcher notifications when they become spammy (notifications only; `tg_inbox` still sees every message). Stored per bot inbox in SQLite state (`watch_filter`); optional duration temporarily applies it then falls back to the project config filter; `default` clears the override. |
 
 Each incoming message returned by `tg_inbox` / `tg_history` explains where it came from via `chat` (`kind: "dm" | "group" | "channel"`, raw Telegram `type`, `title`/`username` when available) and has this shape:
 
@@ -345,7 +346,8 @@ Options:
 
 - `projects` — exact absolute cwd paths of pi sessions allowed to register `tg_team` and receive notifications (`"*"` allows all projects). Saved sessions keep the path encoded as `--<path-with-dashes>--`; `ctx.sessionManager.getCwd()` is compared with `resolve()`.
 - `watch` — `false` disables inbox notifications (MCP tools still registered for allowed projects). A truthy `TG_WATCH` in `mcp.env` is not required here; setting it to `0`/`false`/`off` also disables watching.
-- `filter` — `"all"` (the default) notifies every stored message so the agent can judge what is worth answering; `"relevant"` narrows notifications to owner messages (`from.is_owner=true`), messages addressed to this bot (`/msg@bot`, `@bot` mention, reply to its message) and DMs.
+- `filter` — the project-config fallback: `"all"` (the default) notifies every stored message so the agent can judge what is worth answering; `"relevant"` narrows to owner messages (`from.is_owner=true`), messages addressed to this bot (`/msg@bot`, `@bot` mention, reply to its message) and DMs; `"owner"` — owner only; `"addressed"` — addressed/DM only; `"off"` — no notifications.
+- The agent can override this at runtime with the `tg_watch_filter` MCP tool (e.g. when notifications get noisy): stored in the inbox DB state key `watch_filter`, optionally with `duration_seconds` for a temporary mute, and resets to the config fallback after expiry or with `filter: "default"`. `tg_whoami` reports the current override in `watch_filter_override`.
 - `mcp` — the same shape as an `mcpServers` entry, passed to `pi.registerMcpServer`.
 
 After editing either settings or `tg-team.json`, run `/reload` (or restart pi) in every running session. If several allowed projects/sessions share the same bot token and state directory, each will be notified — list only one project or give each head agent its own `TG_BOT_TOKEN`.
