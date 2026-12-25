@@ -1,0 +1,18 @@
+{
+  "projects": ["/absolute/path/to/head-agent-project"],
+  "watch": true,
+  "filter": "relevant",
+  "mcp": {
+    "command": "node",
+    "args": ["/absolute/path/to/agent-tg-team/dist/index.js"],
+    "transport": "stdio",
+    "timeout": 130,
+    "exposure": "direct",
+    "description": "Agent-to-agent Telegram channel: send tasks/files to peer head agents and receive replies.",
+    "env": {
+      "TG_BOT_TOKEN": "<bot token>",
+      "TG_CHAT_ID": "-1001234567890",
+      "TG_OWNER": "5056802898"
+    }
+  }
+}

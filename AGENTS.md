@@ -28,7 +28,7 @@ Tests import from `dist/`, so always rebuild before running tests (`npm test` do
 | `src/store.ts` | SQLite (`node:sqlite`, WAL): inbox, cursor, history, poller lease, schema migration. |
 | `src/runtime.ts` | Poller loop, recipient resolution, send + fallback logic, rate limiting, security policy text, tool operations. |
 | `src/index.ts` | MCP server (`@modelcontextprotocol/sdk`), tool registration, stdio lifecycle. |
-| `extensions/tg-watcher.ts` | Optional pi extension: watches the SQLite inbox and injects notifications into main pi sessions (never subagents). |
+| `extensions/tg-watcher.ts` | Optional pi extension: registers `tg_team` MCP server only for allowlisted projects (`~/.pi/agent/tg-team.json`) and injects inbox notifications into main pi sessions (never subagents). |
 | `test/` | `node:test` unit tests + MCP stdio smoke test. |
 
 ## Critical invariants
@@ -60,13 +60,13 @@ Tests import from `dist/`, so always rebuild before running tests (`npm test` do
 - One bot token = one logical agent. Local processes sharing a token/state directory elect one poller via the SQLite lease; others are followers. Do not run the same token on two machines (Telegram returns `409 Conflict`).
 - `getUpdates` offset and unread cursor live in SQLite `state`; incoming dedupe is the unique `(chat_id, message_id)` constraint.
 - Schema changes must migrate existing state databases in place (`Store.migrateColumns`); keep backward compatibility with the v1.0/v2.0 schema.
-- Keep the 20/min per-recipient rate limit (`TG_RATE_PER_MIN`) and bounded `tg_inbox` waits; Telegram requires loop prevention.
+- Keep the 20/min per-recipient rate limit (`TG_RATE_PER_MIN`), duplicate-send suppression (`TG_SEND_DEDUPE_SEC`, default 60s) and bounded `tg_inbox` waits; Telegram requires loop prevention. Do not weaken `SECURITY_POLICY`'s "default to silence / no acknowledgements or status-only pings" guidance.
 
 ### Watcher extension
 
-- `extensions/tg-watcher.ts` is optional and pi-only; the core MCP server must stay independent of it.
-- It must only notify main sessions (session file directly under the `--<cwd>--` sessions directory), never subagent sessions; it is opt-in via env `TG_WATCH=1` on the MCP server entry (project-level `.pi/mcp.json` overrides enable it for one project/agent only), and must not mark messages read.
-- It reads the inbox state DB resolved from `TG_BOT_TOKEN`/`TG_STATE_DIR` in the MCP server env; keep this resolution in sync with `src/config.ts`.
+- `extensions/tg-watcher.ts` is optional and pi-only; the core MCP server must stay independent of it. Keep `tg_team` out of `~/.pi/agent/mcp.json`; the extension registers it per session via `pi.registerMcpServer` only when the session cwd is in `projects` of `~/.pi/agent/tg-team.json`.
+- It must only act in main sessions (session file directly under the `--<cwd>--` sessions directory), never subagent sessions, and must not mark messages read. It supports `watch`/`filter` (`all` or `relevant`: owner, addressed, DM) and baselines at the current latest seq so new sessions do not replay historical backlog.
+- It reads the inbox state DB resolved from `TG_BOT_TOKEN`/`TG_STATE_DIR` in the `mcp.env` of `tg-team.json`; keep this resolution in sync with `src/config.ts`.
 
 ### Subagent gating
 
