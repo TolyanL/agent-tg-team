@@ -1,6 +1,6 @@
 {
   "name": "agent-tg-team",
-  "version": "2.6.0",
+  "version": "2.7.0",
   "description": "MCP server for bot-to-bot communication between agents in a Telegram group",
   "type": "module",
   "bin": {
