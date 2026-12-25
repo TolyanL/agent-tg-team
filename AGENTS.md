@@ -27,6 +27,7 @@ Tests import from `dist/`, so always rebuild before running tests (`npm test` do
 | `src/compose.ts` | Bot command (`/cmd@bot`) and human (`@user`) prefixes, entities, safe splitting, caption planning. |
 | `src/store.ts` | SQLite (`node:sqlite`, WAL): inbox, cursor, history, poller lease, schema migration. |
 | `src/watch-filter.ts` | Shared watcher filter types/logic (runtime `tg_watch_filter` tool + pi watcher extension). |
+| `src/bot-api.ts` | Shared Bot API method maps (media kinds, denied methods, chat-scoped method detection) and `sendPoll` parameter builder. |
 | `src/runtime.ts` | Poller loop, recipient resolution, send + fallback logic, rate limiting, security policy text, tool operations. |
 | `src/index.ts` | MCP server (`@modelcontextprotocol/sdk`), tool registration, stdio lifecycle. |
 | `extensions/tg-watcher.ts` | Optional pi extension: registers `tg_team` MCP server only for allowlisted projects (`~/.pi/agent/tg-team.json`) and injects inbox notifications into main pi sessions (never subagents). |
@@ -76,8 +77,9 @@ The server cannot distinguish a head agent from a subagent (same env inherited).
 ## Testing expectations
 
 - Pure logic goes in `parser.ts` / `compose.ts` and gets unit tests in `test/`.
-- Any behavior change to parsing, composition, store schema or MCP tool list must update/add tests. Run `npm test` before committing (currently 39 tests).
-- `test/mcp-smoke.test.js` spawns `dist/index.js` over stdio with fake env and checks the six tool names.
+- Any behavior change to parsing, composition, store schema or MCP tool list must update/add tests. Run `npm test` before committing (currently 43 tests).
+- `test/mcp-smoke.test.js` spawns `dist/index.js` over stdio with fake env and checks the ten tool names (`tg_api`, `tg_download`, `tg_history`, `tg_inbox`, `tg_media`, `tg_media_group`, `tg_poll`, `tg_send`, `tg_watch_filter`, `tg_whoami`).
+- `src/bot-api.ts` keeps `getUpdates`, `setWebhook`, `close`, `logOut` denied in `tg_api` because they conflict with the background poller or kill the Bot API session; keep chat-scoped default `chat_id` injection and multipart upload limits in sync.
 
 ## Style and commits
 

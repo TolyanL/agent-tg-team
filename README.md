@@ -222,6 +222,10 @@ The server additionally enforces `TG_PEERS` for outbound bot targets when set.
 | `tg_history` | `peer?`, `limit?` (1–100), `before_seq?` | Read-only history from the local SQLite store (does not move the cursor). |
 | `tg_download` | `message_seq?` + `file_index?` (default 0), or `file_id?`; `dest?` | Download a file referenced by a received message to disk (`<state_dir>/downloads/` by default). Returns `saved_to` and `size`. |
 | `tg_watch_filter` | `filter` (`all`/`relevant`/`owner`/`addressed`/`off`/`default`), `duration_seconds?` (0–86400) | Let the agent itself narrow or mute watcher notifications when they become spammy (notifications only; `tg_inbox` still sees every message). Stored per bot inbox in SQLite state (`watch_filter`); optional duration temporarily applies it then falls back to the project config filter; `default` clears the override. |
+| `tg_poll` | `question`, `options` (strings), plus poll/quiz flags | Create a native poll or quiz (`sendPoll`) with 1–12 options: anonymous/public, multiple answers, revoting, shuffle, adding options, hide results until close, `correct_option_ids`, explanation, description, `open_period`/`close_date`, `reply_to`, forum topic. Returns `message_id`, `poll_id`. |
+| `tg_media` | `kind`, `source`, `caption?`, `parse_mode?`, `chat_id?`, `reply_to?`, … | Send one photo/video/audio/voice/animation/sticker/video_note/document (`sendPhoto`/`sendVideo`/…). `source` is a local path (multipart upload, max 50 MB), URL or `file_id`. |
+| `tg_media_group` | `items` (2–10 × `{type, source, caption?, parse_mode?, has_spoiler?}`), `chat_id?`, … | Send an album via `sendMediaGroup`; local files are uploaded with `attach://` multipart references. |
+| `tg_api` | `method`, `params?`, `files?` | **Full Telegram Bot API pass-through**: any official method name with official parameter names (objects/arrays as JSON), optional multipart uploads `[{field, path}]`. Use for polls/checklists/locations/contacts/venues/dice/stickers/reactions/edits/deletes/pins/forum topics/chat info/rich messages/live photos/etc. Denied: `getUpdates`, `setWebhook`, `close`, `logOut`. For chat-scoped methods `chat_id` defaults to the first configured chat when omitted. |
 
 Each incoming message returned by `tg_inbox` / `tg_history` explains where it came from via `chat` (`kind: "dm" | "group" | "channel"`, raw Telegram `type`, `title`/`username` when available) and has this shape:
 
@@ -254,6 +258,24 @@ If a message replies to another message, `reply_to` carries the original message
 - **DM to the bot (human):** any private message to the bot is accepted and marked `addressed_to_me=true`; `from.is_owner` still identifies the owner. Replying with `tg_send({ to: "<owner id or username>" })` uses the private chat automatically (the latest message from that sender was in the DM), or pass `chat_id: "dm"` explicitly. Telegram requires the user to have started the chat with the bot, which a DM already satisfies.
 - **DM to/from another bot:** private chats are handled with `chat_id: "@TargetBot"` under the hood. Both bots must have Bot-to-Bot Communication Mode enabled. A bot-to-bot DM is stored like any other private chat (`chat_id` = the sender's user id, `addressed_to_me=true`), and a plain `tg_send({ to: "@TargetBot" })` replies in that DM when the peer's latest message came from a DM.
 - **`chat_id: "dm"` / `"private"`:** explicit private-chat mode for a bot (`@username` destination) or a human (numeric user id; their latest chat id is used when known). Omit it to keep the existing chat.
+
+## Full Bot API access
+
+`tg_api` is a generic pass-through to all [Telegram Bot API methods](https://core.telegram.org/bots/api) available to bots (Bot API 10.5), using the official parameter names from the docs. Four methods are intentionally denied because they would break this server: `getUpdates` (would steal updates from the background poller), `setWebhook` (would stop polling), `close` and `logOut`.
+
+Convenience wrappers cover the most common rich messages:
+
+- **Polls / quizzes:** `tg_poll` (`sendPoll`) with 1–12 options, regular/quiz, multiple answers, revoting, shuffle, adding options, hide-until-close, `correct_option_ids`, explanation, description, open period/close date. For options with media or other advanced fields pass the raw `InputPollOption` objects via `tg_api`.
+- **Media:** `tg_media` sends a single photo/video/audio/voice/animation/sticker/video_note/document from a local path (multipart upload), URL or `file_id`; `tg_media_group` sends 2–10 items as an album with `attach://` uploads.
+- **Everything else via `tg_api`:** for example `sendLocation`, `sendContact`, `sendVenue`, `sendDice`, `sendSticker`, `sendAnimation`, `sendRichMessage`, `sendLivePhoto`, `sendChecklist` (requires a business connection), `setMessageReaction`, `deleteMessageReaction`, `pinChatMessage`, `unpinChatMessage`, `editMessageText`/`editMessageCaption`/`editMessageMedia`, `deleteMessage`, `forwardMessage`/`copyMessage`, `createForumTopic`/`editForumTopic`/`deleteForumTopic`, `getChat`, `getChatMember`, `getChatAdministrators`, `getChatMemberCount`, `getUserProfilePhotos`, `sendChatAction`, `stopPoll`, `answerCallbackQuery`, etc.
+
+```json
+{ "method": "sendLocation", "params": { "latitude": 55.75, "longitude": 37.61 } }
+{ "method": "setMessageReaction", "params": { "message_id": 123, "reaction": [{ "type": "emoji", "emoji": "🔥" }] } }
+{ "method": "sendMediaGroup", "params": { "media": [{ "type": "photo", "media": "attach://file0", "caption": "hi" }, { "type": "photo", "media": "https://example.com/2.jpg" }] }, "files": [{ "field": "file0", "path": "/tmp/1.jpg" }] }
+```
+
+Limits: cloud Bot API uploads up to 50 MB per file and downloads up to 20 MB; local uploads are sent as multipart. `tg_api` returns `{ ok: true, method, result }` with the raw Bot API result. All tools remain subject to the owner-only/untrusted-sender policy.
 
 ## Addressing details
 
@@ -372,6 +394,7 @@ Layout:
 - `src/runtime.ts` — poller loop, recipient resolution, send/fallback logic, rate limiting, duplicate-send suppression, security/style policy text, the five tool operations.
 - `src/index.ts` — MCP stdio server and tool registration.
 - `extensions/tg-watcher.ts` — optional pi extension: project-scoped MCP server registration (`~/.pi/agent/tg-team.json`) and non-blocking inbox notifications.
+- `src/bot-api.ts` — shared Bot API method maps/deny list, media method lookup, poll parameter builder.
 - `test/` — unit tests plus a smoke test that spawns the MCP server over stdio.
 
 ## Troubleshooting
