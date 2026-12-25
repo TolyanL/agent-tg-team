@@ -17,6 +17,15 @@ import {
   parseWatchFilterOverride,
   type WatchFilter,
 } from "./watch-filter.js";
+import {
+  MEDIA_METHODS,
+  buildPollParams,
+  isChatScopedMethod,
+  isDeniedApiMethod,
+  type MediaGroupType,
+  type MediaKind,
+  type PollArgs,
+} from "./bot-api.js";
 import { Telegram, TelegramError } from "./telegram.js";
 
 const MAX_CLOUD_FILE_BYTES = 20 * 1024 * 1024;
@@ -613,6 +622,188 @@ export class Runtime {
     }
     const size = await this.api.downloadFile(file.file_path, destPath);
     return { saved_to: destPath, size, name: baseName };
+  }
+
+  private resolveToolChatId(raw: string | number | undefined): string {
+    if (raw === undefined || raw === null || String(raw).trim() === "") return this.config.chatIds[0];
+    const value = String(raw).trim();
+    const configured = this.findConfiguredChat(value);
+    if (configured) return configured;
+    if (/^\d+$/.test(value)) return value;
+    throw new ToolError(
+      `chat_id "${value}" is not configured (TG_CHAT_IDs: ${this.config.chatIds.join(", ")}) and is not a positive numeric user id (DM).`,
+    );
+  }
+
+  private async callApiWithFiles(
+    method: string,
+    params: Record<string, unknown>,
+    files: Array<{ field: string; path: string }>,
+  ): Promise<unknown> {
+    if (files.length === 0) return this.api.call(method, params);
+    const form = new FormData();
+    for (const [key, value] of Object.entries(params)) {
+      if (value === undefined || value === null) continue;
+      if (typeof value === "string") form.append(key, value);
+      else if (typeof value === "number" || typeof value === "boolean") form.append(key, String(value));
+      else form.append(key, JSON.stringify(value));
+    }
+    for (const file of files) {
+      const resolved = path.resolve(file.path);
+      let stat: fs.Stats;
+      try {
+        stat = fs.statSync(resolved);
+      } catch {
+        throw new ToolError(`File not found: ${resolved}`);
+      }
+      if (!stat.isFile()) throw new ToolError(`Not a file: ${resolved}`);
+      if (stat.size > MAX_UPLOAD_BYTES) {
+        throw new ToolError(`File ${path.basename(resolved)} is ${stat.size} bytes; Bot API cloud upload limit is 50 MB.`);
+      }
+      const data = await fs.promises.readFile(resolved);
+      form.append(file.field, new Blob([data]), path.basename(resolved));
+    }
+    return this.api.callForm(method, form);
+  }
+
+  private localFile(source: string): string | null {
+    try {
+      const resolved = path.resolve(source);
+      if (fs.statSync(resolved).isFile()) return resolved;
+    } catch {
+      /* not a local path — treat as URL or file_id */
+    }
+    return null;
+  }
+
+  async apiCall(args: {
+    method: string;
+    params?: Record<string, unknown>;
+    files?: Array<{ field: string; path: string }>;
+  }): Promise<Record<string, unknown>> {
+    await this.ready();
+    const method = args.method.trim();
+    if (!/^[a-zA-Z][a-zA-Z0-9]*$/.test(method)) throw new ToolError(`Invalid Bot API method name: ${args.method}`);
+    if (isDeniedApiMethod(method)) {
+      throw new ToolError(
+        `Method ${method} is denied by this server because it conflicts with the background poller or kills the bot API session (denied: ${["getupdates", "setwebhook", "close", "logout"].join(", ")}).`,
+      );
+    }
+    const params: Record<string, unknown> = { ...(args.params ?? {}) };
+    if (params.chat_id === undefined && isChatScopedMethod(method)) params.chat_id = this.config.chatIds[0];
+    const files = args.files ?? [];
+    if (/^send/i.test(method)) this.checkRate(String(params.chat_id ?? "api"));
+    const result = await this.callApiWithFiles(method, params, files);
+    return { ok: true, method, result };
+  }
+
+  async sendPoll(args: PollArgs): Promise<Record<string, unknown>> {
+    await this.ready();
+    if (!args.question?.trim()) throw new ToolError("Poll question is required.");
+    if (!Array.isArray(args.options) || args.options.length < 1 || args.options.length > 12) {
+      throw new ToolError("Poll options must contain 1-12 items.");
+    }
+    const chatId = this.resolveToolChatId(args.chat_id);
+    this.checkRate(String(chatId));
+    const params = buildPollParams(args, chatId);
+    const result: any = await this.api.call("sendPoll", params);
+    return {
+      sent: true,
+      message_id: result?.message_id,
+      chat_id: chatId,
+      poll_id: result?.poll?.id,
+      question: result?.poll?.question,
+    };
+  }
+
+  async sendMedia(args: {
+    kind: MediaKind;
+    source: string;
+    caption?: string;
+    parse_mode?: string;
+    chat_id?: string | number;
+    reply_to?: number;
+    message_thread_id?: number;
+    disable_notification?: boolean;
+    protect_content?: boolean;
+    has_spoiler?: boolean;
+  }): Promise<Record<string, unknown>> {
+    await this.ready();
+    if (!args.source?.trim()) throw new ToolError("Media source (local path, URL or file_id) is required.");
+    const method = MEDIA_METHODS[args.kind];
+    if (!method) throw new ToolError(`Unsupported media kind: ${args.kind}`);
+    const chatId = this.resolveToolChatId(args.chat_id);
+    this.checkRate(String(chatId));
+    const params: Record<string, unknown> = { chat_id: chatId };
+    if (args.caption !== undefined) params.caption = args.caption;
+    if (args.parse_mode !== undefined) params.parse_mode = args.parse_mode;
+    if (args.message_thread_id !== undefined) params.message_thread_id = args.message_thread_id;
+    if (args.disable_notification !== undefined) params.disable_notification = args.disable_notification;
+    if (args.protect_content !== undefined) params.protect_content = args.protect_content;
+    if (args.has_spoiler !== undefined) params.has_spoiler = args.has_spoiler;
+    if (args.reply_to !== undefined) params.reply_parameters = { message_id: args.reply_to };
+    const local = this.localFile(args.source);
+    let result: any;
+    if (local) {
+      result = await this.callApiWithFiles(method, params, [{ field: args.kind, path: local }]);
+    } else {
+      params[args.kind] = args.source;
+      result = await this.api.call(method, params);
+    }
+    return { sent: true, kind: args.kind, message_id: result?.message_id, chat_id: chatId };
+  }
+
+  async sendMediaGroup(args: {
+    items: Array<{
+      type: MediaGroupType;
+      source: string;
+      caption?: string;
+      parse_mode?: string;
+      has_spoiler?: boolean;
+    }>;
+    chat_id?: string | number;
+    reply_to?: number;
+    message_thread_id?: number;
+    disable_notification?: boolean;
+    protect_content?: boolean;
+  }): Promise<Record<string, unknown>> {
+    await this.ready();
+    if (!Array.isArray(args.items) || args.items.length < 2 || args.items.length > 10) {
+      throw new ToolError("Media group needs 2-10 items.");
+    }
+    const chatId = this.resolveToolChatId(args.chat_id);
+    this.checkRate(String(chatId));
+    const params: Record<string, unknown> = { chat_id: chatId };
+    if (args.message_thread_id !== undefined) params.message_thread_id = args.message_thread_id;
+    if (args.disable_notification !== undefined) params.disable_notification = args.disable_notification;
+    if (args.protect_content !== undefined) params.protect_content = args.protect_content;
+    if (args.reply_to !== undefined) params.reply_parameters = { message_id: args.reply_to };
+    const files: Array<{ field: string; path: string }> = [];
+    const media = args.items.map((item, index) => {
+      if (!item.source?.trim()) throw new ToolError(`Item ${index}: source is required.`);
+      const entry: Record<string, unknown> = { type: item.type };
+      const local = this.localFile(item.source);
+      if (local) {
+        const field = `file${index}`;
+        files.push({ field, path: local });
+        entry.media = `attach://${field}`;
+      } else {
+        entry.media = item.source;
+      }
+      if (item.caption !== undefined) entry.caption = item.caption;
+      if (item.parse_mode !== undefined) entry.parse_mode = item.parse_mode;
+      if (item.has_spoiler !== undefined) entry.has_spoiler = item.has_spoiler;
+      return entry;
+    });
+    params.media = media;
+    const result: any = await this.callApiWithFiles("sendMediaGroup", params, files);
+    const messages = Array.isArray(result) ? result : [result];
+    return {
+      sent: true,
+      message_ids: messages.map((message) => message?.message_id),
+      chat_id: chatId,
+      items: args.items.length,
+    };
   }
 
   async setWatchFilter(args: {
