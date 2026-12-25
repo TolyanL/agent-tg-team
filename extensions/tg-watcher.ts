@@ -168,7 +168,22 @@ export default function (pi: ExtensionAPI) {
         const filtered = rows.filter((row) => matchesWatchFilter(activeFilter, row));
         if (filtered.length === 0) continue;
         const lines = filtered.map((row) => {
-          const text = preview(row.text) || `[${JSON.parse(row.files || "[]").length} file(s)]`;
+          let attachments = "";
+          try {
+            const files = JSON.parse(row.files || "[]") as Array<{ kind?: string; name?: string; size?: number }>;
+            if (files.length > 0) {
+              const list = files
+                .map((file, index) => {
+                  const size = file.size ? `, ${Math.max(1, Math.round(file.size / 1024))} KB` : "";
+                  return `#${index} ${file.kind || "file"}${file.name ? ` ${file.name}` : ""}${size}`;
+                })
+                .join("; ");
+              attachments = ` [ATTACHMENTS: ${list}. Fetch with tg_download({message_seq: ${row.seq}, file_index: i}) then read the saved path]`;
+            }
+          } catch {
+            /* ignore malformed files */
+          }
+          const text = preview(row.text) || (attachments ? "(no text)" : "[empty message]");
           let reply = "";
           try {
             const raw = row.reply_to ? JSON.parse(row.reply_to) : null;
@@ -180,7 +195,7 @@ export default function (pi: ExtensionAPI) {
           } catch {
             /* ignore malformed reply context */
           }
-          return `- seq ${row.seq} msg_id ${row.message_id} [${describeChat(row)}] from ${describeSender(row)}: ${text}${reply}`;
+          return `- seq ${row.seq} msg_id ${row.message_id} [${describeChat(row)}] from ${describeSender(row)}: ${text}${attachments}${reply}`;
         });
         const content =
           `[tg_team] ${filtered.length} new relevant Telegram message(s):\n${lines.join("\n")}\n` +
