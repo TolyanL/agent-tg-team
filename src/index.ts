@@ -22,7 +22,7 @@ const runtime = new Runtime(config);
 const server = new McpServer(
   {
     name: "agent-tg-team",
-    version: "2.8.0",
+    version: "2.8.1",
   },
   {
     instructions:
