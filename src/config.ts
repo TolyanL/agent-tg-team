@@ -15,6 +15,7 @@ export interface Config {
   pollTimeoutSec: number;
   maxWaitSec: number;
   ratePerMinute: number;
+  sendDedupeSec: number;
   leaseTtlMs: number;
   ownerId: string;
 }
@@ -93,6 +94,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     pollTimeoutSec: num(env.TG_POLL_TIMEOUT, 25, 1, 50),
     maxWaitSec: num(env.TG_MAX_WAIT, 50, 1, 120),
     ratePerMinute: num(env.TG_RATE_PER_MIN, 20, 1, 100),
+    sendDedupeSec: num(env.TG_SEND_DEDUPE_SEC, 60, 0, 3600),
     leaseTtlMs: num(env.TG_LEASE_TTL_SEC, 90, 30, 600) * 1000,
     ownerId: `${hostname()}:${process.pid}:${randomUUID().slice(0, 8)}`,
   };
