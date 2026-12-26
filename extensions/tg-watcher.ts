@@ -234,7 +234,9 @@ export default function (pi: ExtensionAPI) {
     if (!config?.mcp || !projectAllowed(cwd, config.projects)) return;
 
     try {
-      (pi as any).registerMcpServer?.(SERVER_NAME, config.mcp);
+      const env = { ...(config.mcp.env ?? {}) };
+      if (!env.NODE_USE_ENV_PROXY) env.NODE_USE_ENV_PROXY = "1";
+      (pi as any).registerMcpServer?.(SERVER_NAME, { ...config.mcp, env });
       registered = true;
     } catch (err) {
       process.stderr.write(`[tg-watcher] failed to register MCP server: ${String(err)}\n`);

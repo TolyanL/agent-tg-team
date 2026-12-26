@@ -150,6 +150,26 @@ export class Runtime {
     };
   }
 
+  async bootstrap(): Promise<void> {
+    let delay = 1000;
+    while (!this.abort.signal.aborted) {
+      try {
+        await this.ready();
+        return;
+      } catch (err) {
+        const message = this.safeError(err);
+        try {
+          this.store.setState("poller_error", JSON.stringify({ message: `init: ${message}`, at: Date.now() }));
+        } catch {
+          /* ignore */
+        }
+        process.stderr.write(`[agent-tg-team] init failed, retrying in ${delay}ms: ${message}\n`);
+        await sleep(delay);
+        delay = Math.min(10000, delay * 2);
+      }
+    }
+  }
+
   private async pollLoop(): Promise<void> {
     let backoff = 1000;
     const signal = this.abort.signal;

@@ -378,6 +378,4 @@ process.on("SIGINT", () => void shutdown());
 process.on("SIGTERM", () => void shutdown());
 
 await server.connect(transport);
-runtime.ready().catch((err) => {
-  process.stderr.write(`[agent-tg-team] init error: ${runtime.describeError(err)}\n`);
-});
+void runtime.bootstrap();
