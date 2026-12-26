@@ -6,6 +6,8 @@ import {
   buildPollParams,
   isChatScopedMethod,
   isDeniedApiMethod,
+  summarizePoll,
+  summarizePollAnswers,
 } from "../dist/bot-api.js";
 
 test("denies poller-conflicting and session-killing Bot API methods", () => {
@@ -61,4 +63,44 @@ test("builds modern sendPoll parameters", () => {
     reply_parameters: { message_id: 42 },
   });
   assert.equal("allows_multiple_answers" in params, false);
+});
+
+test("summarizes Telegram Poll state and poll_answer aggregates", () => {
+  const summary = summarizePoll({
+    id: "p1",
+    question: "Best?",
+    type: "regular",
+    is_closed: false,
+    total_voter_count: 3,
+    correct_option_ids: [0],
+    options: [
+      { text: "A", voter_count: 2 },
+      { text: "B", voter_count: 1 },
+    ],
+  });
+  assert.deepEqual(summary, {
+    poll_id: "p1",
+    question: "Best?",
+    type: "regular",
+    is_closed: false,
+    total_voter_count: 3,
+    options: [
+      { index: 0, text: "A", voter_count: 2 },
+      { index: 1, text: "B", voter_count: 1 },
+    ],
+    correct_option_ids: [0],
+    source: "poll_state",
+  });
+
+  const fromAnswers = summarizePollAnswers("p2", "Q", "regular", [
+    { option_ids: [0] },
+    { option_ids: [1, 0] },
+    { option_ids: [] },
+  ]);
+  assert.equal(fromAnswers.total_voter_count, 3);
+  assert.deepEqual(fromAnswers.options, [
+    { index: 0, text: "option 0", voter_count: 2 },
+    { index: 1, text: "option 1", voter_count: 1 },
+  ]);
+  assert.equal(fromAnswers.source, "poll_answers");
 });

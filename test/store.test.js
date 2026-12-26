@@ -86,6 +86,32 @@ test("history supports after_seq ranges, chat_id filter and ascending order", ()
   store.close();
 });
 
+test("stores polls, poll state and per-voter answers separately", () => {
+  const { store } = tempStore();
+  store.rememberPoll({ pollId: "poll-1", chatId: "-100123", messageId: 55, question: "First?", type: "regular" });
+  store.rememberPoll({ pollId: "poll-2", chatId: "-100123", messageId: 56, question: "Second?", type: "quiz" });
+  store.recordPollAnswer({ poll_id: "poll-1", user: { id: 7, username: "u7" }, option_ids: [0] });
+  store.recordPollAnswer({ poll_id: "poll-1", user: { id: 7, username: "u7" }, option_ids: [1] });
+  store.recordPollAnswer({ poll_id: "poll-1", user: { id: 8, username: "u8" }, option_ids: [0] });
+  const p1 = store.findPoll({ pollId: "poll-1" });
+  assert.equal(p1.message_id, 55);
+  assert.equal(p1.answers.length, 2);
+  assert.deepEqual(p1.answers.find((a) => a.user_id === 7).option_ids, [1]);
+  const byMessage = store.findPoll({ messageId: 56, chatId: "-100123" });
+  assert.equal(byMessage.poll_id, "poll-2");
+  store.recordPollState({
+    id: "poll-1",
+    question: "First?",
+    type: "regular",
+    is_closed: true,
+    total_voter_count: 2,
+    options: [{ text: "A", voter_count: 1 }, { text: "B", voter_count: 1 }],
+  });
+  assert.equal(store.findPoll({ pollId: "poll-1" }).state.is_closed, true);
+  assert.equal(store.findPoll({ pollId: "missing" }), null);
+  store.close();
+});
+
 test("lease is exclusive and released", () => {
   const { store } = tempStore();
   assert.equal(store.tryAcquireLease("owner-a", process.pid, 60_000), true);
