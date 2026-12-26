@@ -190,6 +190,25 @@ test("engagement is recorded per session and chat", () => {
   store.close();
 });
 
+test("subscriptions are per session and support wildcard or specific chats", () => {
+  const { store } = tempStore();
+  assert.equal(store.isSessionSubscribed("s1", "-100123"), false);
+  store.subscribeSession("s1", "*");
+  store.subscribeSession("s2", "-100999");
+  assert.equal(store.isSessionSubscribed("s1", "-100123"), true);
+  assert.equal(store.isSessionSubscribed("s2", "-100123"), false);
+  assert.equal(store.isSessionSubscribed("s2", "-100999"), true);
+  assert.deepEqual(store.listSubscribedSessionsForChat("-100123"), ["s1"]);
+  assert.deepEqual(store.listSubscribedSessionsForChat("-100999").sort(), ["s1", "s2"]);
+  store.unsubscribeSession("s1", "-100999");
+  store.unsubscribeSession("s2");
+  assert.deepEqual(store.listSessionSubscriptions("s1"), ["*"]);
+  assert.equal(store.isSessionSubscribed("s2", "-100999"), false);
+  store.deleteSession("s1");
+  assert.deepEqual(store.listSessionSubscriptions("s1"), []);
+  store.close();
+});
+
 test("lease is exclusive and released", () => {
   const { store } = tempStore();
   assert.equal(store.tryAcquireLease("owner-a", process.pid, 60_000), true);
