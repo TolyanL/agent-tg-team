@@ -112,6 +112,19 @@ test("stores polls, poll state and per-voter answers separately", () => {
   store.close();
 });
 
+test("records outgoing messages in outbox and deduplicates by chat/message", () => {
+  const { store } = tempStore();
+  store.recordOutgoing({ chatId: "-100123", messageId: 10, text: "reply one" });
+  store.recordOutgoing({ chatId: "-100123", messageId: 10, text: "reply one" });
+  store.recordOutgoing({ chatId: "-100123", messageId: 11, text: "reply two" });
+  store.recordOutgoing({ chatId: "-100456", messageId: 12, text: "other chat" });
+  store.recordOutgoing({ chatId: "-100123", messageId: 0, text: "ignored" });
+  const recent = store.recentOutbox("-100123", 10);
+  assert.deepEqual(recent.map((m) => m.text), ["reply one", "reply two"]);
+  assert.equal(recent[0].message_id, 10);
+  store.close();
+});
+
 test("lease is exclusive and released", () => {
   const { store } = tempStore();
   assert.equal(store.tryAcquireLease("owner-a", process.pid, 60_000), true);
