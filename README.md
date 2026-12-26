@@ -354,6 +354,12 @@ Then create `~/.pi/agent/tg-team.json` (mode 600, it holds the token) — copy t
     "transport": "stdio",
     "timeout": 130,
     "exposure": "direct",
+    "toolExposure": {
+      "tg_api": "codemode",
+      "tg_poll": "codemode",
+      "tg_media": "codemode",
+      "tg_media_group": "codemode"
+    },
     "description": "Agent-to-agent Telegram channel for the head agent.",
     "env": {
       "TG_BOT_TOKEN": "<bot token>",
@@ -370,7 +376,7 @@ Options:
 - `watch` — `false` disables inbox notifications (MCP tools still registered for allowed projects). A truthy `TG_WATCH` in `mcp.env` is not required here; setting it to `0`/`false`/`off` also disables watching.
 - `filter` — the project-config fallback: `"all"` (the default) notifies every stored message so the agent can judge what is worth answering; `"relevant"` narrows to owner messages (`from.is_owner=true`), messages addressed to this bot (`/msg@bot`, `@bot` mention, reply to its message) and DMs; `"owner"` — owner only; `"addressed"` — addressed/DM only; `"off"` — no notifications.
 - The agent can override this at runtime with the `tg_watch_filter` MCP tool (e.g. when notifications get noisy): stored in the inbox DB state key `watch_filter`, optionally with `duration_seconds` for a temporary mute, and resets to the config fallback after expiry or with `filter: "default"`. `tg_whoami` reports the current override in `watch_filter_override`.
-- `mcp` — the same shape as an `mcpServers` entry, passed to `pi.registerMcpServer`.
+- `mcp` — the same shape as an `mcpServers` entry, passed to `pi.registerMcpServer`. `exposure`/`toolExposure` control how tools reach the model: keeping `direct` for the frequent chat tools (`tg_inbox`, `tg_send`, `tg_history`, `tg_download`, `tg_watch_filter`, `tg_whoami`) while marking rare heavy tools (`tg_api`, `tg_poll`, `tg_media`, `tg_media_group`) as `codemode` keeps the prompt small without extra steps for live messaging. `direct` tools remain callable from codemode too.
 
 After editing either settings or `tg-team.json`, run `/reload` (or restart pi) in every running session. If several allowed projects/sessions share the same bot token and state directory, each will be notified — list only one project or give each head agent its own `TG_BOT_TOKEN`.
 

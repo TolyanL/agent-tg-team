@@ -1,10 +1,14 @@
 {
-  "projects": ["/absolute/path/to/head-agent-project"],
+  "projects": [
+    "/absolute/path/to/head-agent-project"
+  ],
   "watch": true,
   "filter": "all",
   "mcp": {
     "command": "node",
-    "args": ["/absolute/path/to/agent-tg-team/dist/index.js"],
+    "args": [
+      "/absolute/path/to/agent-tg-team/dist/index.js"
+    ],
     "transport": "stdio",
     "timeout": 130,
     "exposure": "direct",
@@ -13,6 +17,12 @@
       "TG_BOT_TOKEN": "<bot token>",
       "TG_CHAT_ID": "-1001234567890",
       "TG_OWNER": "5056802898"
+    },
+    "toolExposure": {
+      "tg_api": "codemode",
+      "tg_poll": "codemode",
+      "tg_media": "codemode",
+      "tg_media_group": "codemode"
     }
   }
 }
