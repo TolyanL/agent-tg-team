@@ -64,6 +64,14 @@ export class Store {
         state TEXT,
         answers TEXT NOT NULL DEFAULT '[]'
       );
+      CREATE TABLE IF NOT EXISTS outbox (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT,
+        chat_id TEXT NOT NULL,
+        message_id INTEGER NOT NULL,
+        text TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        UNIQUE(chat_id, message_id)
+      );
       CREATE TABLE IF NOT EXISTS lease (
         id INTEGER PRIMARY KEY CHECK (id = 1),
         owner TEXT NOT NULL,
@@ -90,6 +98,24 @@ export class Store {
     for (const [name, definition] of columns) {
       if (!existing.has(name)) this.db.exec(`ALTER TABLE messages ADD COLUMN ${name} ${definition}`);
     }
+  }
+
+  recordOutgoing(opts: { chatId: string; messageId: number; text: string }): void {
+    if (!opts.text?.trim() || !opts.messageId) return;
+    this.db
+      .prepare("INSERT OR IGNORE INTO outbox (chat_id, message_id, text, created_at) VALUES (?, ?, ?, ?)")
+      .run(opts.chatId, opts.messageId, opts.text.trim(), Date.now());
+  }
+
+  recentOutbox(chatId: string, limit = 10): Array<{ message_id: number; text: string; created_at: number }> {
+    const rows = this.db
+      .prepare("SELECT message_id, text, created_at FROM outbox WHERE chat_id = ? ORDER BY seq DESC LIMIT ?")
+      .all(chatId, limit) as any[];
+    return rows.reverse().map((row) => ({
+      message_id: Number(row.message_id),
+      text: row.text,
+      created_at: Number(row.created_at),
+    }));
   }
 
   getState(key: string): string | null {

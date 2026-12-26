@@ -133,6 +133,8 @@ export class Runtime {
       username: normalizeUsername(me.username),
       canReadAllGroupMessages: Boolean(me.can_read_all_group_messages),
     };
+    this.store.setState("bot_username", this.me.username);
+    this.store.setState("bot_id", String(this.me.id));
     void this.pollLoop();
   }
 
@@ -282,11 +284,15 @@ export class Runtime {
     const params: Record<string, unknown> = { chat_id: chatId, text: part.text };
     if (part.entities) params.entities = part.entities;
     if (!replyTo) {
-      return (await this.api.sendMessage(params)).message_id;
+      const sent = await this.api.sendMessage(params);
+      this.recordOutgoingResult(chatId, sent, part.text);
+      return sent.message_id;
     }
     params.reply_parameters = { message_id: replyTo };
     try {
-      return (await this.api.sendMessage(params)).message_id;
+      const sent = await this.api.sendMessage(params);
+      this.recordOutgoingResult(chatId, sent, part.text);
+      return sent.message_id;
     } catch (err) {
       if (!isReplyError(err)) throw err;
     }
@@ -304,7 +310,9 @@ export class Runtime {
         text: fallback.text,
       };
       if (fallback.entities) fallbackParams.entities = fallback.entities;
-      lastId = (await this.api.sendMessage(fallbackParams)).message_id;
+      const sent = await this.api.sendMessage(fallbackParams);
+      this.recordOutgoingResult(chatId, sent, fallback.text);
+      lastId = sent.message_id;
     }
     return lastId;
   }
@@ -316,12 +324,14 @@ export class Runtime {
     primary: { caption?: string; captionEntities?: OutgoingPart["entities"] },
     opts: { replyTo?: number; rawCaptionText?: string; prefix: AddressPrefix | null },
   ): Promise<number> {
+    const docText = primary.caption ?? `[file] ${path.basename(filePath)}`;
     if (!opts.replyTo) {
       this.checkRate(targetKey);
       const result = await this.api.sendDocument(chatId, filePath, {
         caption: primary.caption,
         captionEntities: primary.captionEntities,
       });
+      this.recordOutgoingResult(chatId, result, docText);
       return result.message_id;
     }
     this.checkRate(targetKey);
@@ -331,6 +341,7 @@ export class Runtime {
         captionEntities: primary.captionEntities,
         replyTo: opts.replyTo,
       });
+      this.recordOutgoingResult(chatId, result, docText);
       return result.message_id;
     } catch (err) {
       if (!isReplyError(err)) throw err;
@@ -345,6 +356,7 @@ export class Runtime {
       caption: fallback.caption,
       captionEntities: fallback.entities,
     });
+    this.recordOutgoingResult(chatId, result, fallback.caption ?? docText);
     return result.message_id;
   }
 
@@ -754,8 +766,30 @@ export class Runtime {
     const files = args.files ?? [];
     if (/^send/i.test(method)) this.checkRate(String(params.chat_id ?? "api"));
     const result = await this.callApiWithFiles(method, params, files);
-    this.rememberPollFromResult(result, String(params.chat_id ?? this.config.chatIds[0]));
+    const chatId = String(params.chat_id ?? this.config.chatIds[0]);
+    this.rememberPollFromResult(result, chatId);
+    const apiText =
+      typeof params.text === "string"
+        ? params.text
+        : typeof params.caption === "string"
+          ? params.caption
+          : typeof params.question === "string"
+            ? `Poll: ${params.question}`
+            : undefined;
+    this.recordOutgoingResult(chatId, result, apiText);
     return { ok: true, method, result };
+  }
+
+  private recordOutgoingResult(chatId: string | undefined, result: any, text: string | undefined): void {
+    if (!result || typeof result !== "object" || !text?.trim()) return;
+    if (Array.isArray(result)) {
+      for (const item of result) this.recordOutgoingResult(chatId, item, text);
+      return;
+    }
+    const messageId = Number(result.message_id ?? 0);
+    if (!messageId) return;
+    const resolvedChat = String(result.chat?.id ?? chatId ?? this.config.chatIds[0]);
+    this.store.recordOutgoing({ chatId: resolvedChat, messageId, text });
   }
 
   private rememberPollFromResult(result: any, fallbackChatId?: string): void {
@@ -790,6 +824,7 @@ export class Runtime {
     const params = buildPollParams(args, chatId);
     const result: any = await this.api.call("sendPoll", params);
     this.rememberPollFromResult(result, chatId);
+    this.recordOutgoingResult(chatId, result, `Poll: ${args.question}`);
     return {
       sent: true,
       message_id: result?.message_id,
@@ -905,6 +940,7 @@ export class Runtime {
       params[args.kind] = args.source;
       result = await this.api.call(method, params);
     }
+    this.recordOutgoingResult(chatId, result, args.caption ?? `[${args.kind}] ${args.source}`);
     return { sent: true, kind: args.kind, message_id: result?.message_id, chat_id: chatId };
   }
 
@@ -953,6 +989,10 @@ export class Runtime {
     params.media = media;
     const result: any = await this.callApiWithFiles("sendMediaGroup", params, files);
     const messages = Array.isArray(result) ? result : [result];
+    messages.forEach((message: any, index: number) => {
+      const item = args.items[index];
+      this.recordOutgoingResult(chatId, message, item?.caption ?? `[${item?.type ?? "media"}]`);
+    });
     return {
       sent: true,
       message_ids: messages.map((message) => message?.message_id),
@@ -1003,6 +1043,15 @@ export class Runtime {
     }
     const configured = ownersConfigured(this.config.owners);
     const watchOverride = parseWatchFilterOverride(this.store.getState("watch_filter"), Date.now());
+    let noiseFilter: unknown = null;
+    const rawNoise = this.store.getState("jev_filter_status");
+    if (rawNoise) {
+      try {
+        noiseFilter = JSON.parse(rawNoise);
+      } catch {
+        noiseFilter = rawNoise;
+      }
+    }
     return {
       agent: this.config.agentName || me.username,
       bot_id: me.id,
@@ -1028,6 +1077,7 @@ export class Runtime {
       poller_error: pollerError,
       state_dir: this.config.stateDir,
       watch_filter_override: watchOverride,
+      noise_filter: noiseFilter,
       policy: SECURITY_POLICY,
       style: "Keep every outgoing Telegram message extremely short (1-2 sentences); send only when addressed or when you have new actionable information, never acknowledgements/greetings/status-only pings.",
       limits: {
