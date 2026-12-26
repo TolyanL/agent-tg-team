@@ -424,7 +424,9 @@ Two-stage delivery:
 - Session-scoped MCP server (`TG_SESSION_ID` in env) makes `tg_inbox` return only directly delivered messages for that session, `tg_history`/`tg_download(message_seq)` only routed/readable messages, and uses notification statuses instead of the global unread cursor. Non-pi clients without `TG_SESSION_ID` keep the old global behavior (all messages visible).
 - `tg_whoami` reports `session_id`, `noise_filter` status (`jev_filter_status`: active, provider/model, available classifiers, last decisions) and `watch_filter_override`.
 
-Config `routing`: `enabled` (default true), `defaultSession` (label or basename of the fallback project), `hintTriggerTurn`, `engagedTtlMinutes` (default 120), `descriptions` (map session label/basename/cwd → short role text for Jev). Messages skipped by `filter`/`tg_watch_filter` are never routed; `filter: "off"` stops notifications entirely (messages still stored). Jev only sees text + attachment metadata (no images/files uploaded).
+Config `routing`: `enabled` (default true), `defaultSession` (label or basename of the fallback project), `hintTriggerTurn`, `engagedTtlMinutes` (default 120), `descriptions` (map session label/basename/cwd → short role text for Jev). Messages skipped by `filter`/`tg_watch_filter` are never routed; `filter: "off"` stops notifications entirely (messages still stored). Jev sees `label` (session `/name` if set, else `basename(cwd)`), `description`, and the full **`cwd`** of each live session (plus busy/engagement), so different project directories are distinguishable. Jev only gets text + attachment metadata (no images/files uploaded).
+
+**Disabling Jev (subscription mode):** set `"noiseFilter": { "enabled": false }` in `~/.pi/agent/tg-team.json`. Then the router does not call any classifier; instead it routes each new message only to **subscribed live sessions** (`session_subscriptions` table). By default nobody is subscribed, so every session sees nothing; the agent subscribes itself with `tg_subscribe` (all chats `*` or a specific `chat_id`) and can stop with `tg_unsubscribe`. Subscribed deliveries are always `direct` (preview + `triggerTurn: true`). `tg_whoami` reports `delivery_mode: "subscriptions"` and the session's `subscriptions`. Sessions/projects not listed in `projects` are never registered and Jev cannot see them — add every project directory that should be routable (e.g. `/home/tolyan` for a home-dir session) to `projects` and `/reload` that session.
 
 ## Development
 
@@ -440,7 +442,10 @@ Layout:
 - `src/telegram.ts` — minimal Telegram Bot API client (`fetch`/`FormData`, 429 retry, long-poll `getUpdates`, `getFile` download).
 - `src/parser.ts` — incoming update parsing, sender/owner metadata, mention/reply detection, command stripping, file extraction.
 - `src/compose.ts` — bot command / human mention prefixes, entities, safe text splitting, caption planning.
-- `src/store.ts` — SQLite inbox/cursor/history/lease/polls/outbox and schema migration.
+- `src/store-base.ts`, `src/store-social.ts`, `src/store.ts`, `src/store-schema.ts` — SQLite store split by concern: core messages/state/lease, sessions/notifications/subscriptions/router, polls, schema/migration.
+- `src/sender-base.ts`, `src/sender-rich.ts`, `src/sender.ts` — outgoing message sender split into shared helpers, rich media/polls/Bot API, core text/file send.
+- `src/format.ts`, `src/errors.ts`, `src/watcher-support.ts` — formatting helpers, ToolError, pi watcher helper logic (compiled to dist for the extension).
+- `src/tool-helpers.ts`, `src/tools-messaging.ts`, `src/tools-inbox.ts` — MCP tool registration split by group; `src/index.ts` only server lifecycle.
 - `src/runtime.ts` — poller loop, recipient resolution, send/fallback logic, rate limiting, duplicate-send suppression, security/style policy text, the five tool operations.
 - `src/index.ts` — MCP stdio server and tool registration.
 - `extensions/tg-watcher.ts` — optional pi extension: project-scoped MCP server registration (`~/.pi/agent/tg-team.json`) and non-blocking inbox notifications.
