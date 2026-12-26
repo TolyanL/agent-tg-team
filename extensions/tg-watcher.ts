@@ -18,6 +18,7 @@ import {
   projectAllowed,
   resolveClassifier,
   classifyWith,
+  withTimeout,
   watchFor,
   type LiveSession,
   type NormalizedNoiseConfig,
@@ -172,6 +173,10 @@ export default function (pi: ExtensionAPI) {
         choice = String(answer.choice);
         confidence = Number(answer.confidence ?? 0);
         reason = `jev ${choice} (${confidence.toFixed(2)})`;
+        if (classifierStatus.last_error) {
+          delete classifierStatus.last_error;
+          db.setState("jev_filter_status", JSON.stringify(classifierStatus));
+        }
         if (choice === "none") {
           if (row.addressed_to_me || isPrivate) {
             target = findFallback();
@@ -190,9 +195,16 @@ export default function (pi: ExtensionAPI) {
           }
         }
       } catch (err) {
-        reason = `fallback: ${String((err as Error)?.message ?? err)}`;
+        const message = String((err as Error)?.message ?? err);
+        reason = `fallback: ${message}`;
         fallback = true;
         target = findFallback();
+        try {
+          classifierStatus.last_error = message;
+          db.setState("jev_filter_status", JSON.stringify(classifierStatus));
+        } catch {
+          /* ignore status write errors */
+        }
       }
     } else {
       if (noiseConfig.enabled && noiseConfig.fallback === "skip" && !row.addressed_to_me && !isPrivate) return;

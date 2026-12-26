@@ -82,7 +82,7 @@ The server cannot distinguish a head agent from a subagent (same env inherited).
 ## Testing expectations
 
 - Pure logic goes in `parser.ts` / `compose.ts` and gets unit tests in `test/`.
-- Any behavior change to parsing, composition, store schema or MCP tool list must update/add tests. Run `npm test` before committing (currently 52 tests).
+- Any behavior change to parsing, composition, store schema or MCP tool list must update/add tests. Run `npm test` before committing (currently 52 tests); it also runs `npm run typecheck:extension` (checks `extensions/tg-watcher.ts` for undefined identifiers — the main `tsconfig.json` only includes `src/`).
 - `test/mcp-smoke.test.js` spawns `dist/index.js` over stdio with fake env and checks the sixteen tool names (`tg_accept`, `tg_api`, `tg_download`, `tg_history`, `tg_ignore`, `tg_inbox`, `tg_media`, `tg_media_group`, `tg_peek`, `tg_poll`, `tg_poll_results`, `tg_send`, `tg_subscribe`, `tg_unsubscribe`, `tg_watch_filter`, `tg_whoami`).
 - Subscription mode: when `noiseFilter.enabled=false`, the router routes only to live sessions subscribed via `tg_subscribe` (`session_subscriptions`, wildcard `*` or specific chat); default is no subscriptions (silence). Subscribed deliveries are `direct`; `tg_whoami` reports `delivery_mode: "subscriptions"` and `subscriptions`.
 - `src/bot-api.ts` keeps `getUpdates`, `setWebhook`, `close`, `logOut` denied in `tg_api` because they conflict with the background poller or kill the Bot API session; keep chat-scoped default `chat_id` injection and multipart upload limits in sync.

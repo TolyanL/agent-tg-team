@@ -1,6 +1,6 @@
 {
   "name": "agent-tg-team",
-  "version": "2.13.1",
+  "version": "2.13.2",
   "description": "MCP server for bot-to-bot communication between agents in a Telegram group",
   "type": "module",
   "bin": {
@@ -9,8 +9,9 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "start": "node dist/index.js",
-    "test": "npm run build && node --test test/*.test.js",
-    "prepare": "npm run build"
+    "test": "npm run build && npm run typecheck:extension && node --test test/*.test.js",
+    "prepare": "npm run build",
+    "typecheck:extension": "tsc --ignoreConfig --noEmit --target ES2022 --module NodeNext --moduleResolution NodeNext --skipLibCheck --noImplicitAny false --types node extensions/tg-watcher.ts extensions/pi-shim.d.ts"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.3",
