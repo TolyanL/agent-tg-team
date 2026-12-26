@@ -229,6 +229,94 @@ export function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
   });
 }
 
+export function readCommandCodeKey(): string | null {
+  const envKey = process.env.COMMAND_CODE_API_KEY?.trim();
+  if (envKey) return envKey;
+  const candidates = [
+    join(homedir(), ".pi", "agent", "auth.json"),
+    join(homedir(), ".commandcode", "auth.json"),
+  ];
+  for (const file of candidates) {
+    const data = readJson(file);
+    if (!data) continue;
+    if (file.endsWith(".pi/agent/auth.json")) {
+      const entry = data?.commandcode;
+      const key = entry?.key ?? entry?.apiKey ?? entry?.token;
+      if (typeof key === "string" && key.trim()) return key.trim();
+    } else {
+      const key = data?.apiKey ?? data?.key ?? data?.token;
+      if (typeof key === "string" && key.trim()) return key.trim();
+    }
+  }
+  return null;
+}
+
+function commandCodeZdrEnabled(): boolean {
+  const envFlag = (process.env.CMD_ZDR ?? process.env.COMMANDCODE_ZDR ?? "").trim();
+  if (envFlag === "1" || envFlag.toLowerCase() === "true") return true;
+  const settings = readJson(join(homedir(), ".pi", "agent", "settings.json"));
+  return settings?.commandcode?.enableZDR === true;
+}
+
+export async function classifyDirectJev(
+  model: any,
+  context: { state: Record<string, unknown>; questions: Record<string, any> },
+): Promise<any> {
+  const key = readCommandCodeKey();
+  if (!key) throw new Error("Command Code API key not found (COMMAND_CODE_API_KEY / ~/.pi/agent/auth.json commandcode.key)");
+  const wireQuestions = Object.fromEntries(
+    Object.entries(context.questions).map(([id, question]) => [
+      id,
+      question?.type === "bool" ? { ...question, type: "noul" } : question,
+    ]),
+  );
+  const modelId = String(model?.id || model?.model || "typesafe/jev");
+  const headers: Record<string, string> = {
+    authorization: `Bearer ${key}`,
+    "content-type": "application/json",
+  };
+  if (commandCodeZdrEnabled()) headers["x-cmd-zdr"] = "1";
+  const response = await fetch("https://api.commandcode.ai/provider/v1/systemone", {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ model: modelId, state: context.state, questions: wireQuestions }),
+  });
+  if (!response.ok) {
+    const text = await response.text().catch(() => "");
+    throw new Error(`Command Code Jev HTTP ${response.status}: ${text.slice(0, 300)}`);
+  }
+  const data: any = await response.json();
+  const rawAnswers = data?.answers ?? {};
+  const answers: Record<string, any> = {};
+  for (const [id, question] of Object.entries(context.questions)) {
+    const answer: any = rawAnswers[id];
+    if (question?.type === "bool") {
+      answers[id] = { type: "bool", probability: Number(answer?.noul ?? 0) };
+    } else if (question?.type === "choice") {
+      answers[id] = {
+        type: "choice",
+        choice: String(answer?.choice ?? ""),
+        probabilities: answer?.probabilities ?? {},
+        confidence: Number(answer?.confidence ?? 0),
+      };
+    } else if (question?.type === "score") {
+      answers[id] = { type: "score", score: Number(answer?.score ?? 0), confidence: Number(answer?.confidence ?? 0) };
+    }
+  }
+  return {
+    stopReason: "stop",
+    answers,
+    usage: data?.usage,
+    provider: model?.provider ?? "commandcode",
+    model: modelId,
+  };
+}
+
+export async function classifyWith(model: any, ctx: any, context: any): Promise<any> {
+  if (model?.direct) return classifyDirectJev(model, context);
+  return ctx.modelRegistry.classify(model, context);
+}
+
 export async function resolveClassifier(
   ctx: any,
   cfg: NormalizedNoiseConfig,
@@ -237,8 +325,27 @@ export async function resolveClassifier(
     return { model: null, status: { enabled: false, active: false, reason: "noiseFilter.enabled is false" } };
   }
   const registry = ctx?.modelRegistry;
+  const directFallback = (): { model: any; status: Record<string, unknown> } | null => {
+    const key = readCommandCodeKey();
+    if (!key) return null;
+    const directId = cfg.model || "typesafe/jev";
+    return {
+      model: { provider: "commandcode", id: directId, name: "TypeSafe Jev (Command Code direct HTTP)", direct: true },
+      status: {
+        enabled: true,
+        active: true,
+        provider: "commandcode",
+        model: directId,
+        source: "direct-http",
+        available: [`commandcode/${directId}`],
+        threshold: cfg.threshold,
+        fallback: cfg.fallback,
+        context_messages: cfg.contextMessages,
+      },
+    };
+  };
   if (!registry?.getAvailableOfType || !registry?.classify) {
-    return { model: null, status: { enabled: true, active: false, reason: "ctx.modelRegistry.classify is unavailable" } };
+    return directFallback() ?? { model: null, status: { enabled: true, active: false, reason: "ctx.modelRegistry.classify is unavailable and no Command Code key" } };
   }
   try {
     const availableRaw = await registry.getAvailableOfType("classifier");
@@ -259,6 +366,8 @@ export async function resolveClassifier(
     if (!chosen) chosen = available.find((m) => modelProvider(m).toLowerCase().includes("command")) ?? null;
     if (!chosen) chosen = available[0] ?? null;
     if (!chosen) {
+      const direct = directFallback();
+      if (direct) return direct;
       return {
         model: null,
         status: {

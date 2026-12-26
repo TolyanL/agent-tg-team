@@ -17,6 +17,7 @@ import {
   pidAlive,
   projectAllowed,
   resolveClassifier,
+  classifyWith,
   watchFor,
   type LiveSession,
   type NormalizedNoiseConfig,
@@ -121,7 +122,7 @@ export default function (pi: ExtensionAPI) {
     let reason = "fallback";
     let choice: string | null = null;
 
-    if (classifierModel && currentCtx?.modelRegistry?.classify && liveSessions.length > 0) {
+    if (classifierModel && liveSessions.length > 0) {
       const choices = liveSessions.map((session, index) => ({ key: `S${index + 1}`, session }));
       const criteria: Record<string, string> = {};
       for (const item of choices) {
@@ -147,7 +148,7 @@ export default function (pi: ExtensionAPI) {
           })),
         };
         const result = await withTimeout(
-          currentCtx.modelRegistry.classify(classifierModel, {
+          classifyWith(classifierModel, currentCtx, {
             state,
             questions: {
               target: {
@@ -201,7 +202,7 @@ export default function (pi: ExtensionAPI) {
     }
 
     if (!target) return;
-    const engaged = !fallback && db.isEngaged(target.session_id, row.chat_id, engagedTtl);
+    const engaged = db.isEngaged(target.session_id, row.chat_id, engagedTtl);
     db.insertNotification({
       messageSeq: row.seq,
       chatId: row.chat_id,
