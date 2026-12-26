@@ -31,6 +31,7 @@ Tests import from `dist/`, so always rebuild before running tests (`npm test` do
 | `src/runtime.ts` | Poller loop, recipient resolution, send + fallback logic, rate limiting, security policy text, tool operations. |
 | `src/index.ts` | MCP server (`@modelcontextprotocol/sdk`), tool registration, stdio lifecycle. |
 | `extensions/tg-watcher.ts` | Optional pi extension: registers `tg_team` MCP server only for allowlisted projects (`~/.pi/agent/tg-team.json`) and injects inbox notifications into main pi sessions (never subagents). |
+| `extensions/opencode/` | Optional OpenCode V2 server plugin: same project-scoped `tg_team` MCP registration (`ctx.mcp.transform`), subagent deny rule, and inbox watcher that wakes the newest root OpenCode session; config in `$OPENCODE_CONFIG_DIR/tg-team.json`. |
 | `test/` | `node:test` unit tests + MCP stdio smoke test. |
 
 ## Critical invariants
@@ -69,6 +70,7 @@ Tests import from `dist/`, so always rebuild before running tests (`npm test` do
 ### Watcher extension
 
 - `extensions/tg-watcher.ts` is optional and pi-only; the core MCP server must stay independent of it. Keep `tg_team` out of `~/.pi/agent/mcp.json`; the extension registers it per session via `pi.registerMcpServer` only when the session cwd is in `projects` of `~/.pi/agent/tg-team.json`.
+- `extensions/opencode/` is the optional OpenCode V2 plugin equivalent: it keeps `tg_team` out of `opencode.json`/`mcp.servers`, registers it per allowed location via `ctx.mcp.transform`, denies `tg_team_*` on subagent agents, and wakes only root sessions (no `parentID`) via `ctx.session.prompt(..., delivery: "queue")`. Keep its config path/env handling and SQLite resolution in sync with the pi extension and `src/config.ts`.
 - It must only act in main sessions (session file directly under the `--<cwd>--` sessions directory), never subagent sessions, and must not mark messages read. It supports `watch`/`filter` (`all` or `relevant`: owner, addressed, DM) and baselines at the current latest seq so new sessions do not replay historical backlog.
 - It reads the inbox state DB resolved from `TG_BOT_TOKEN`/`TG_STATE_DIR` in the `mcp.env` of `tg-team.json`; keep this resolution in sync with `src/config.ts`.
 
