@@ -40,6 +40,7 @@ Tests import from `dist/`, so always rebuild before running tests (`npm test` do
 - **Never write to stdout except MCP protocol frames.** All diagnostics go to `process.stderr`.
 - Never leak `TG_BOT_TOKEN` in errors/logs; use `Runtime.describeError` / existing `safeError` sanitisation.
 - On shutdown/close, stop the poller, release the lease, close SQLite and exit.
+- Startup must self-heal: `Runtime.bootstrap()` retries `ready()`/`getMe` with backoff and records `poller_error` instead of dying on a transient network failure. Node `fetch` ignores proxy env unless `NODE_USE_ENV_PROXY=1`; the watcher extension injects it into the MCP env (and docs explain it for non-pi clients).
 
 ### Telegram rules and limits
 

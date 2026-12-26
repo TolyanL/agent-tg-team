@@ -400,11 +400,13 @@ Layout:
 ## Troubleshooting
 
 - **`poller_error` in `tg_whoami`:** check the token (`401`), and ensure the same bot token is not polled by another machine (`409 Conflict`). A follower process on the same state directory is normal when another local process holds the lease.
+- **Bot stops receiving after a proxy/VPN change:** restart/reload the session; the running MCP server keeps its spawn-time env and dispatcher. Check `tg_whoami.poller_error` and `poller` (`active` means a poller holds the lease).
 - **Bot does not see all group messages:** `tg_whoami.receives_all_group_messages` must be `true`. Enable privacy mode off in @BotFather or call `setMySettings` with `can_read_all_group_messages=true`, or make the bot a group admin.
 - **Messages from the owner have `is_owner=false`:** check `TG_OWNER` — use the Telegram user id (stable, recommended) and/or username; the check is by id or case-insensitive username.
 - **Bot does not receive another bot's message:** both bots must be in the group; Bot-to-Bot Communication Mode must be enabled for at least one side (prefer both); the message must contain `/msg@own_username` exactly (command ≤ 32 chars) or be a reply to that bot's message.
 - **`tg_send` works but nothing arrives:** confirm the target is correct (bot username, human username/id, or omit `to` for group broadcast) and that `chat_id` is one of the configured chats or `"dm"`; if the peer's last message was deleted, the reply fallback should deliver via mention/DM — check `addressed_by` and `chat_id` in the result.
 - **`tg_inbox` times out at the client:** raise the MCP client's per-call timeout above `TG_MAX_WAIT` (e.g. pi `"timeout": 130`), or lower `TG_MAX_WAIT`/`wait_seconds`.
+- **`fetch failed` / no new messages / `poller_error`:** Node's built-in `fetch` ignores `HTTP_PROXY`/`HTTPS_PROXY` unless `NODE_USE_ENV_PROXY=1` is set. If this machine reaches Telegram only via a proxy, set `NODE_USE_ENV_PROXY: "1"` in `mcp.env` (the pi watcher extension also adds it automatically; non-pi clients must set it in their MCP server env, Node >=24). The server's background bootstrap retries initial `getMe` with backoff instead of staying dead, and the poller retries `getUpdates` errors continuously; after fixing env/config run `/reload` so the MCP server is respawned with the new environment.
 - **New pi sessions get Telegram tools/notifications they should not have, or keep replaying old messages:** remove `tg_team` from `~/.pi/agent/mcp.json` (the watcher extension registers it only for `projects` in `~/.pi/agent/tg-team.json`), check the session cwd matches `projects`, and `/reload`. The watcher intentionally starts at the current latest seq and never replays historical backlog.
 
 ## References
