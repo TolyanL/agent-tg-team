@@ -70,6 +70,22 @@ test("cursor controls unread messages and history is read-only", () => {
   store.close();
 });
 
+test("history supports after_seq ranges, chat_id filter and ascending order", () => {
+  const { store } = tempStore();
+  const s1 = store.insertMessage(msg(1, { chat_id: "-100123", text: "one" }));
+  const s2 = store.insertMessage(msg(2, { chat_id: "-100456", chat_title: "Other", text: "two" }));
+  const s3 = store.insertMessage(msg(3, { chat_id: "-100123", text: "three" }));
+  const after = store.history({ afterSeq: Number(s1), limit: 10 });
+  assert.deepEqual(after.map((m) => m.seq), [Number(s2), Number(s3)]);
+  const chat = store.history({ chatId: "-100456", afterSeq: 0, limit: 10 });
+  assert.deepEqual(chat.map((m) => m.text), ["two"]);
+  const range = store.history({ afterSeq: Number(s1), beforeSeq: Number(s3), limit: 10 });
+  assert.deepEqual(range.map((m) => m.text), ["two"]);
+  const latest = store.history({ limit: 2 });
+  assert.deepEqual(latest.map((m) => m.text), ["two", "three"]);
+  store.close();
+});
+
 test("lease is exclusive and released", () => {
   const { store } = tempStore();
   assert.equal(store.tryAcquireLease("owner-a", process.pid, 60_000), true);
