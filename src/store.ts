@@ -186,18 +186,38 @@ export class Store {
     }
   }
 
-  history(opts: { peer?: string; limit: number; beforeSeq?: number }): StoredMessage[] {
+  history(opts: {
+    peer?: string;
+    chatId?: string;
+    limit: number;
+    beforeSeq?: number;
+    afterSeq?: number;
+  }): StoredMessage[] {
     const clauses: string[] = [];
     const params: Array<string | number> = [];
     if (opts.peer) {
       clauses.push("from_username = ?");
       params.push(opts.peer.replace(/^@/, "").toLowerCase());
     }
-    if (opts.beforeSeq) {
+    if (opts.chatId !== undefined) {
+      clauses.push("chat_id = ?");
+      params.push(opts.chatId);
+    }
+    if (opts.afterSeq !== undefined) {
+      clauses.push("seq > ?");
+      params.push(opts.afterSeq);
+    }
+    if (opts.beforeSeq !== undefined) {
       clauses.push("seq < ?");
       params.push(opts.beforeSeq);
     }
     const where = clauses.length ? `WHERE ${clauses.join(" AND ")}` : "";
+    if (opts.afterSeq !== undefined) {
+      const rows = this.db
+        .prepare(`SELECT * FROM messages ${where} ORDER BY seq ASC LIMIT ?`)
+        .all(...params, opts.limit) as any[];
+      return rows.map((row) => this.rowToMessage(row));
+    }
     const rows = this.db
       .prepare(`SELECT * FROM messages ${where} ORDER BY seq DESC LIMIT ?`)
       .all(...params, opts.limit) as any[];

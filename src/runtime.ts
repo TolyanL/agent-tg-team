@@ -570,12 +570,37 @@ export class Runtime {
     };
   }
 
-  async history(args: { peer?: string; limit?: number; before_seq?: number }): Promise<Record<string, unknown>> {
+  async history(args: {
+    peer?: string;
+    chat_id?: string | number;
+    limit?: number;
+    after_seq?: number;
+    before_seq?: number;
+  }): Promise<Record<string, unknown>> {
     await this.ready();
-    const limit = Math.min(100, Math.max(1, Math.floor(args.limit ?? 20)));
+    const limit = Math.min(500, Math.max(1, Math.floor(args.limit ?? 50)));
+    if (args.after_seq !== undefined && args.before_seq !== undefined && args.after_seq >= args.before_seq) {
+      throw new ToolError("after_seq must be less than before_seq.");
+    }
     const peer = args.peer ? normalizeUsername(args.peer) : undefined;
-    const messages = this.store.history({ peer, limit, beforeSeq: args.before_seq });
-    return { messages: messages.map(formatStored), count: messages.length };
+    const chatId = args.chat_id !== undefined && args.chat_id !== null && String(args.chat_id).trim() !== ""
+      ? String(args.chat_id).trim()
+      : undefined;
+    const messages = this.store.history({
+      peer,
+      chatId,
+      limit,
+      beforeSeq: args.before_seq,
+      afterSeq: args.after_seq,
+    });
+    return {
+      messages: messages.map(formatStored),
+      count: messages.length,
+      after_seq: args.after_seq ?? null,
+      before_seq: args.before_seq ?? null,
+      limit,
+      next_after_seq: messages.length === limit ? messages[messages.length - 1].seq : null,
+    };
   }
 
   async download(args: {

@@ -30,7 +30,8 @@ const server = new McpServer(
       `Every incoming message includes from.id, from.username, from.first_name, from.is_bot and from.is_owner, plus addressed_to_me. ` +
       SECURITY_POLICY +
       " If Telegram notifications become spammy, call tg_watch_filter to narrow or temporarily mute them. " +
-      "Full Telegram Bot API access is available through tg_api (polls, checklists, locations, contacts, venues, dice, stickers, reactions, edits, deletes, pins, forum topics, chat info, etc.); use tg_poll, tg_media and tg_media_group for common rich messages.",
+      "Full Telegram Bot API access is available through tg_api (polls, checklists, locations, contacts, venues, dice, stickers, reactions, edits, deletes, pins, forum topics, chat info, etc.); use tg_poll, tg_media and tg_media_group for common rich messages. " +
+      "Never read or modify the server's state.sqlite directly with sqlite3/python/bash — use tg_inbox, tg_history (supports after_seq, before_seq, chat_id, peer to read any range of stored messages), and tg_download instead.",
   },
 );
 
@@ -300,14 +301,19 @@ server.registerTool(
 server.registerTool(
   "tg_history",
   {
-    title: "Read local message history",
+    title: "Read stored Telegram message history",
     description:
-      "Read previously received messages from the local SQLite store without changing the unread cursor. Optional filters: peer (bot username), limit (1-100, default 20), before_seq (page backwards). " +
-      "Only messages received while this bot was polling are stored; Telegram Bot API does not allow fetching old group history.",
+      "Read stored Telegram messages from the local inbox database (read-only, does NOT change the unread cursor). " +
+      "USE THIS TOOL instead of querying state.sqlite with sqlite3/python/bash or reading other agents' chats. " +
+      "Default returns the latest messages in chronological order. Set after_seq (exclusive) to get everything after a known seq in ascending order (e.g. after_seq: 480 for the latest conversation tail); use before_seq to page backwards; optional peer (sender bot/user username) and chat_id filters; limit 1-500 (default 50). " +
+      "Each message includes chat {id,kind,type,title,username}, from {id,username,first_name,is_bot,is_owner}, addressed_to_me, text, files metadata and reply_to. Response also returns count, after_seq, before_seq, limit and next_after_seq (set as the next after_seq when paging forward). " +
+      "Messages are stored only while this bot has been polling (Telegram Bot API has no chat-history method).",
     inputSchema: {
-      peer: z.string().optional().describe("Filter by sender bot username."),
-      limit: z.number().int().min(1).max(100).optional().describe("Maximum messages to return. Default 20."),
+      peer: z.string().optional().describe("Filter by sender username (bot or human; with or without @)."),
+      chat_id: z.union([z.string(), z.number()]).optional().describe("Filter by chat id (group id or private user id)."),
+      after_seq: z.number().int().optional().describe("Return messages with seq greater than this value (ascending order). Use for reading the latest tail/range; response next_after_seq continues paging."),
       before_seq: z.number().int().optional().describe("Return messages with seq lower than this value."),
+      limit: z.number().int().min(1).max(500).optional().describe("Maximum messages to return. Default 50, max 500."),
     },
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },
