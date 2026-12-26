@@ -61,7 +61,7 @@ Tests import from `dist/`, so always rebuild before running tests (`npm test` do
 ### Poller and state
 
 - One bot token = one logical agent. Local processes sharing a token/state directory elect one poller via the SQLite lease; others are followers. Do not run the same token on two machines (Telegram returns `409 Conflict`).
-- `getUpdates` offset and unread cursor live in SQLite `state`; incoming dedupe is the unique `(chat_id, message_id)` constraint.
+- `getUpdates` offset and unread cursor live in SQLite `state`; incoming dedupe is the unique `(chat_id, message_id)` constraint. `allowed_updates` must include `message`, `poll` and `poll_answer`; poll state/answers live in the `polls` table keyed by `poll_id` (created/updated when `sendPoll` results are seen and by poll updates; `tg_poll_results` reads them and can call `stopPoll` when `stop:true`).
 - Schema changes must migrate existing state databases in place (`Store.migrateColumns`); keep backward compatibility with the v1.0/v2.0 schema.
 - Agents must read history via `tg_inbox`/`tg_history`/`tg_download`, never by querying `state.sqlite` directly. Keep `tg_history` supporting `after_seq` (ascending range), `before_seq`, `chat_id`, `peer` and limits up to 500; server instructions and tool descriptions must state this.
 - Keep the 20/min per-recipient rate limit (`TG_RATE_PER_MIN`), duplicate-send suppression (`TG_SEND_DEDUPE_SEC`, default 60s) and bounded `tg_inbox` waits; Telegram requires loop prevention. Do not weaken `SECURITY_POLICY`'s "default to silence / no acknowledgements or status-only pings" guidance.
@@ -79,8 +79,8 @@ The server cannot distinguish a head agent from a subagent (same env inherited).
 ## Testing expectations
 
 - Pure logic goes in `parser.ts` / `compose.ts` and gets unit tests in `test/`.
-- Any behavior change to parsing, composition, store schema or MCP tool list must update/add tests. Run `npm test` before committing (currently 43 tests).
-- `test/mcp-smoke.test.js` spawns `dist/index.js` over stdio with fake env and checks the ten tool names (`tg_api`, `tg_download`, `tg_history`, `tg_inbox`, `tg_media`, `tg_media_group`, `tg_poll`, `tg_send`, `tg_watch_filter`, `tg_whoami`).
+- Any behavior change to parsing, composition, store schema or MCP tool list must update/add tests. Run `npm test` before committing (currently 46 tests).
+- `test/mcp-smoke.test.js` spawns `dist/index.js` over stdio with fake env and checks the eleven tool names (`tg_api`, `tg_download`, `tg_history`, `tg_inbox`, `tg_media`, `tg_media_group`, `tg_poll`, `tg_poll_results`, `tg_send`, `tg_watch_filter`, `tg_whoami`).
 - `src/bot-api.ts` keeps `getUpdates`, `setWebhook`, `close`, `logOut` denied in `tg_api` because they conflict with the background poller or kill the Bot API session; keep chat-scoped default `chat_id` injection and multipart upload limits in sync.
 
 ## Style and commits
