@@ -30,7 +30,7 @@ const server = new McpServer(
       `Every incoming message includes from.id, from.username, from.first_name, from.is_bot and from.is_owner, plus addressed_to_me. ` +
       SECURITY_POLICY +
       " If Telegram notifications become spammy, call tg_watch_filter to narrow or temporarily mute them. " +
-      "Full Telegram Bot API access is available through tg_api (polls, checklists, locations, contacts, venues, dice, stickers, reactions, edits, deletes, pins, forum topics, chat info, etc.); use tg_poll, tg_media and tg_media_group for common rich messages. " +
+      "Full Telegram Bot API access is available through tg_api (polls, checklists, locations, contacts, venues, dice, stickers, reactions, edits, deletes, pins, forum topics, chat info, etc.); use tg_poll, tg_media and tg_media_group for common rich messages; use tg_poll_results to get results per poll (poll state and poll_answer updates are tracked in the background; stop:true closes the poll and returns final voter_count per option). " +
       "Never read or modify the server's state.sqlite directly with sqlite3/python/bash — use tg_inbox, tg_history (supports after_seq, before_seq, chat_id, peer to read any range of stored messages), and tg_download instead.",
   },
 );
@@ -127,6 +127,33 @@ server.registerTool(
   async (args) => {
     try {
       return jsonResult(await runtime.sendPoll(args as any));
+    } catch (err) {
+      return fail(err);
+    }
+  },
+);
+
+server.registerTool(
+  "tg_poll_results",
+  {
+    title: "Get results for a poll sent by this bot",
+    description:
+      "Return results for one specific poll created by this bot (via tg_poll or tg_api sendPoll), so multiple polls can be created and inspected separately. " +
+      "Identify the poll by poll_id (returned by tg_poll / present in sendPoll result) or by message_id (+ chat_id, default first configured chat). " +
+      "The background poller now subscribes to poll and poll_answer updates: poll state (aggregate option voter_count, total_voter_count, is_closed) and non-anonymous poll_answer votes are stored automatically. " +
+      "Bot API has no read-only getPoll: pass stop:true to call stopPoll — this CLOSES the poll and returns the final aggregate results with voter_count per option; without stop:true you get cached state or counts from received answers (may be partial/unknown for anonymous polls). Set include_answers:true to include individual non-anonymous answer updates (who voted for which option_ids).",
+    inputSchema: {
+      poll_id: z.string().optional().describe("Poll id returned by tg_poll or sendPoll."),
+      message_id: z.number().int().optional().describe("Telegram message_id of the poll message (alternative to poll_id; chat_id defaults to first configured chat)."),
+      chat_id: z.union([z.string(), z.number()]).optional().describe("Chat containing the poll message (for message_id lookup / stopPoll)."),
+      stop: z.boolean().optional().describe("If true, call stopPoll to close the poll and return final results (destructive for active polls: voting ends). Default false."),
+      include_answers: z.boolean().optional().describe("Include individual non-anonymous poll_answer records (voter + option_ids). Default false."),
+    },
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
+  },
+  async (args) => {
+    try {
+      return jsonResult(await runtime.pollResults(args));
     } catch (err) {
       return fail(err);
     }

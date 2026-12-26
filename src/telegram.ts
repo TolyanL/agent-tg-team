@@ -31,6 +31,8 @@ export interface TgMessageResult {
 export interface TgUpdate {
   update_id: number;
   message?: Record<string, any>;
+  poll?: Record<string, any>;
+  poll_answer?: Record<string, any>;
 }
 
 interface TgResponse<T> {
@@ -125,7 +127,7 @@ export class Telegram {
         body: JSON.stringify({
           offset,
           timeout: timeoutSec,
-          allowed_updates: ["message"],
+          allowed_updates: ["message", "poll", "poll_answer"],
         }),
       });
     } finally {

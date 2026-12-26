@@ -83,3 +83,72 @@ export function buildPollParams(args: PollArgs, chatId: string): Record<string, 
   if (args.reply_to !== undefined) params.reply_parameters = { message_id: args.reply_to };
   return params;
 }
+
+export interface PollResultOption {
+  index: number;
+  text: string;
+  voter_count: number;
+}
+
+export interface PollResultSummary {
+  poll_id: string;
+  question: string;
+  type: string;
+  is_closed: boolean;
+  total_voter_count: number;
+  options: PollResultOption[];
+  correct_option_ids?: number[];
+  source: "poll_state" | "poll_answers" | "combined";
+}
+
+export function summarizePoll(poll: any): PollResultSummary {
+  const options = Array.isArray(poll?.options)
+    ? poll.options.map((option: any, index: number) => ({
+        index,
+        text: String(option?.text ?? ""),
+        voter_count: Number(option?.voter_count ?? 0),
+      }))
+    : [];
+  const summary: PollResultSummary = {
+    poll_id: String(poll?.id ?? ""),
+    question: String(poll?.question ?? ""),
+    type: String(poll?.type ?? "regular"),
+    is_closed: Boolean(poll?.is_closed),
+    total_voter_count: Number(poll?.total_voter_count ?? 0),
+    options,
+    source: "poll_state",
+  };
+  if (Array.isArray(poll?.correct_option_ids)) summary.correct_option_ids = poll.correct_option_ids.map(Number);
+  return summary;
+}
+
+export function summarizePollAnswers(
+  pollId: string,
+  question: string,
+  type: string,
+  answers: Array<{ option_ids?: number[] }>,
+  optionTexts: string[] = [],
+): PollResultSummary {
+  const counts = new Map<number, number>();
+  for (const answer of answers) {
+    for (const id of answer.option_ids ?? []) {
+      const index = Number(id);
+      if (!Number.isInteger(index) || index < 0) continue;
+      counts.set(index, (counts.get(index) ?? 0) + 1);
+    }
+  }
+  const maxIndex = Math.max(-1, ...Array.from(counts.keys()), optionTexts.length - 1);
+  const options: PollResultOption[] = [];
+  for (let index = 0; index <= maxIndex; index++) {
+    options.push({ index, text: optionTexts[index] ?? `option ${index}`, voter_count: counts.get(index) ?? 0 });
+  }
+  return {
+    poll_id: pollId,
+    question,
+    type,
+    is_closed: false,
+    total_voter_count: answers.length,
+    options,
+    source: "poll_answers",
+  };
+}

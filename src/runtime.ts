@@ -22,6 +22,8 @@ import {
   buildPollParams,
   isChatScopedMethod,
   isDeniedApiMethod,
+  summarizePoll,
+  summarizePollAnswers,
   type MediaGroupType,
   type MediaKind,
   type PollArgs,
@@ -203,7 +205,20 @@ export class Runtime {
     }
   }
 
-  private ingestUpdate(update: { update_id?: number; message?: Record<string, any> }): void {
+  private ingestUpdate(update: {
+    update_id?: number;
+    message?: Record<string, any>;
+    poll?: Record<string, any>;
+    poll_answer?: Record<string, any>;
+  }): void {
+    if (update.poll) {
+      this.store.recordPollState(update.poll);
+      return;
+    }
+    if (update.poll_answer) {
+      this.store.recordPollAnswer(update.poll_answer);
+      return;
+    }
     const parsed = parseUpdate(update, this.parseContext());
     if (parsed.type !== "message") return;
     const seq = this.store.insertMessage(parsed.message);
@@ -739,7 +754,29 @@ export class Runtime {
     const files = args.files ?? [];
     if (/^send/i.test(method)) this.checkRate(String(params.chat_id ?? "api"));
     const result = await this.callApiWithFiles(method, params, files);
+    this.rememberPollFromResult(result, String(params.chat_id ?? this.config.chatIds[0]));
     return { ok: true, method, result };
+  }
+
+  private rememberPollFromResult(result: any, fallbackChatId?: string): void {
+    if (!result || typeof result !== "object") return;
+    if (Array.isArray(result)) {
+      for (const item of result) this.rememberPollFromResult(item, fallbackChatId);
+      return;
+    }
+    if (result.poll?.id && result.message_id) {
+      this.store.rememberPoll({
+        pollId: String(result.poll.id),
+        chatId: String(result.chat?.id ?? fallbackChatId ?? this.config.chatIds[0]),
+        messageId: Number(result.message_id),
+        question: String(result.poll.question ?? ""),
+        type: String(result.poll.type ?? ""),
+      });
+      return;
+    }
+    if (result.id && Array.isArray(result.options) && typeof result.total_voter_count === "number") {
+      this.store.recordPollState(result);
+    }
   }
 
   async sendPoll(args: PollArgs): Promise<Record<string, unknown>> {
@@ -752,12 +789,85 @@ export class Runtime {
     this.checkRate(String(chatId));
     const params = buildPollParams(args, chatId);
     const result: any = await this.api.call("sendPoll", params);
+    this.rememberPollFromResult(result, chatId);
     return {
       sent: true,
       message_id: result?.message_id,
       chat_id: chatId,
       poll_id: result?.poll?.id,
       question: result?.poll?.question,
+      options: Array.isArray(result?.poll?.options) ? result.poll.options.map((o: any) => o.text) : undefined,
+    };
+  }
+
+  async pollResults(args: {
+    poll_id?: string;
+    message_id?: number;
+    chat_id?: string | number;
+    stop?: boolean;
+    include_answers?: boolean;
+  }): Promise<Record<string, unknown>> {
+    await this.ready();
+    if (!args.poll_id && args.message_id === undefined) {
+      throw new ToolError("Provide poll_id (from tg_poll/tg_api sendPoll) or message_id (+ optional chat_id).");
+    }
+    let record = null as ReturnType<Store["findPoll"]>;
+    if (args.poll_id) {
+      record = this.store.findPoll({ pollId: args.poll_id });
+    }
+    if (!record && args.message_id !== undefined) {
+      const chatId = this.resolveToolChatId(args.chat_id);
+      record = this.store.findPoll({ messageId: args.message_id, chatId });
+    }
+    if (!record) {
+      throw new ToolError(
+        "Unknown poll: no stored poll matches this poll_id/message_id. Polls are tracked when created via tg_poll or tg_api sendPoll by this server; for a poll sent by the bot earlier, use tg_api {method:'stopPoll', params:{chat_id, message_id}} directly.",
+      );
+    }
+    let state = record.state;
+    if (args.stop) {
+      if (!record.chat_id || !record.message_id) {
+        throw new ToolError("Cannot stop this poll: chat_id/message_id unknown from its poll updates. Use tg_api stopPoll with chat_id and message_id explicitly.");
+      }
+      const chatId = this.resolveToolChatId(args.chat_id ?? record.chat_id);
+      this.checkRate(String(chatId));
+      const poll: any = await this.api.call("stopPoll", { chat_id: chatId, message_id: record.message_id });
+      this.store.recordPollState(poll);
+      record = this.store.findPoll({ pollId: record.poll_id }) ?? record;
+      state = poll;
+    }
+    if (state) {
+      const summary = summarizePoll(state);
+      return {
+        ...summary,
+        message_id: record.message_id,
+        chat_id: record.chat_id,
+        created_at: record.created_at,
+        answer_updates: record.answers.length,
+        answers: args.include_answers ? record.answers : undefined,
+      };
+    }
+    if (record.answers.length > 0) {
+      const summary = summarizePollAnswers(record.poll_id, record.question, record.type, record.answers);
+      return {
+        ...summary,
+        message_id: record.message_id,
+        chat_id: record.chat_id,
+        created_at: record.created_at,
+        answer_updates: record.answers.length,
+        answers: args.include_answers ? record.answers : undefined,
+        note: "Counts computed from received poll_answer updates (non-anonymous polls; voters may change answers). Pass stop:true to close the poll and get the authoritative Telegram poll state, or wait for a poll update.",
+      };
+    }
+    return {
+      poll_id: record.poll_id,
+      message_id: record.message_id,
+      chat_id: record.chat_id,
+      question: record.question,
+      type: record.type,
+      results: null,
+      answer_updates: record.answers.length,
+      note: "No poll results cached yet. Polls are anonymous by default (only aggregate results, no poll_answer updates). Call tg_poll_results with stop:true to close the poll and fetch current results via stopPoll, or wait for a poll update (e.g. after auto-close).",
     };
   }
 
