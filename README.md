@@ -351,6 +351,13 @@ Then create `~/.pi/agent/tg-team.json` (mode 600, it holds the token) — copy t
   "projects": ["/home/you/Projects/agents/greatest-agent-war-i"],
   "watch": true,
   "filter": "all",
+  "noiseFilter": {
+    "enabled": true,
+    "threshold": 0.5,
+    "fallback": "notify",
+    "contextMessages": 10,
+    "timeoutMs": 8000
+  },
   "mcp": {
     "command": "node",
     "args": ["/absolute/path/to/agent-tg-team/dist/index.js"],
@@ -383,6 +390,17 @@ Options:
 
 After editing either settings or `tg-team.json`, run `/reload` (or restart pi) in every running session. If several allowed projects/sessions share the same bot token and state directory, each will be notified — list only one project or give each head agent its own `TG_BOT_TOKEN`.
 
+### Jev noise filter (decision model)
+
+Un-addressed group messages are passed through a pi **decision model** (`classifier`, e.g. TypeSafe Jev via commandcode/opencode/other configured provider) before the agent is woken, so the agent stops reacting to noise between other participants while still catching messages addressed to it **without an explicit @mention** in an ongoing dialogue.
+
+- Config `noiseFilter`: `enabled`, optional `provider`/`model` (defaults to auto-discovery via `ctx.modelRegistry.getAvailableOfType("classifier")`, preferring Jev/commandcode), `threshold` (probability of `notify_agent=true`, default 0.5), `fallback` (`"notify"` default or `"skip"` on classifier error/timeout), `contextMessages` (default 10) and `timeoutMs` (default 8000).
+- **Always bypassed (notified without Jev):** messages with `addressed_to_me=true` (explicit `/msg@bot`, `@bot` mention, reply to this bot's message) and any DM.
+- For other group messages the classifier receives compact JSON state: this agent's bot username, chat info, current message (sender, owner/bot flags, text, attachment metadata, reply context) and `recent_history` — recent incoming messages plus **outgoing messages sent by this agent** (stored in the SQLite `outbox` table by `tg_send`, `tg_poll`, media tools and `tg_api send*`). Outgoing replies are marked `direction: "out"` so Jev recognizes a follow-up without @mention as addressed to the agent.
+- If Jev answers `notify_agent=false` (probability below threshold) the message is **not deleted** — it stays in `tg_inbox`/`tg_history`, it just does not wake the agent. On classifier error/timeout the `fallback` policy applies (default: notify, so owner tasks are not lost).
+- `tg_whoami` reports `noise_filter` status from the inbox state key `jev_filter_status` (active, chosen provider/model, available classifier models, last decisions/errors) — use it to verify which Jev model commandcode exposed.
+- Jev only sees text + attachment metadata (kind/name/size); images/documents are not uploaded to it by the watcher.
+
 See `examples/tg-team.json` for a template.
 
 ## Development
@@ -399,7 +417,7 @@ Layout:
 - `src/telegram.ts` — minimal Telegram Bot API client (`fetch`/`FormData`, 429 retry, long-poll `getUpdates`, `getFile` download).
 - `src/parser.ts` — incoming update parsing, sender/owner metadata, mention/reply detection, command stripping, file extraction.
 - `src/compose.ts` — bot command / human mention prefixes, entities, safe text splitting, caption planning.
-- `src/store.ts` — SQLite inbox/cursor/history/lease and schema migration.
+- `src/store.ts` — SQLite inbox/cursor/history/lease/polls/outbox and schema migration.
 - `src/runtime.ts` — poller loop, recipient resolution, send/fallback logic, rate limiting, duplicate-send suppression, security/style policy text, the five tool operations.
 - `src/index.ts` — MCP stdio server and tool registration.
 - `extensions/tg-watcher.ts` — optional pi extension: project-scoped MCP server registration (`~/.pi/agent/tg-team.json`) and non-blocking inbox notifications.

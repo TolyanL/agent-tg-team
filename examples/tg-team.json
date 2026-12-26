@@ -24,5 +24,12 @@
       "tg_media": "codemode",
       "tg_media_group": "codemode"
     }
+  },
+  "noiseFilter": {
+    "enabled": true,
+    "threshold": 0.5,
+    "fallback": "notify",
+    "contextMessages": 10,
+    "timeoutMs": 8000
   }
 }
