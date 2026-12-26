@@ -25,7 +25,7 @@ Tests import from `dist/`, so always rebuild before running tests (`npm test` do
 | `src/telegram.ts` | Minimal Bot API client over `fetch`/`FormData`: JSON calls, 429 retry, long-poll `getUpdates`, `sendDocument`, `getFile` download. |
 | `src/parser.ts` | Incoming update parsing: all group messages (humans, bots), sender/owner metadata, self mention/reply detection, caption commands, file extraction. |
 | `src/compose.ts` | Bot command (`/cmd@bot`) and human (`@user`) prefixes, entities, safe splitting, caption planning. |
-| `src/store.ts` | SQLite (`node:sqlite`, WAL): inbox, cursor, history, poller lease, schema migration. |
+| `src/store.ts` | SQLite (`node:sqlite`, WAL): inbox, cursor, history, outbox, polls, sessions/session_engaged/router_lease/notifications, poller lease, schema migration and session-scoped inbox/accept/ignore helpers. |
 | `src/watch-filter.ts` | Shared watcher filter types/logic (runtime `tg_watch_filter` tool + pi watcher extension). Outbox table stores outgoing messages for Jev context. |
 | `src/bot-api.ts` | Shared Bot API method maps (media kinds, denied methods, chat-scoped method detection) and `sendPoll` parameter builder. |
 | `src/runtime.ts` | Poller loop, recipient resolution, send + fallback logic, rate limiting, security policy text, tool operations. |
@@ -79,8 +79,8 @@ The server cannot distinguish a head agent from a subagent (same env inherited).
 ## Testing expectations
 
 - Pure logic goes in `parser.ts` / `compose.ts` and gets unit tests in `test/`.
-- Any behavior change to parsing, composition, store schema or MCP tool list must update/add tests. Run `npm test` before committing (currently 47 tests).
-- `test/mcp-smoke.test.js` spawns `dist/index.js` over stdio with fake env and checks the eleven tool names (`tg_api`, `tg_download`, `tg_history`, `tg_inbox`, `tg_media`, `tg_media_group`, `tg_poll`, `tg_poll_results`, `tg_send`, `tg_watch_filter`, `tg_whoami`).
+- Any behavior change to parsing, composition, store schema or MCP tool list must update/add tests. Run `npm test` before committing (currently 51 tests).
+- `test/mcp-smoke.test.js` spawns `dist/index.js` over stdio with fake env and checks the fourteen tool names (`tg_accept`, `tg_api`, `tg_download`, `tg_history`, `tg_ignore`, `tg_inbox`, `tg_media`, `tg_media_group`, `tg_peek`, `tg_poll`, `tg_poll_results`, `tg_send`, `tg_watch_filter`, `tg_whoami`).
 - `src/bot-api.ts` keeps `getUpdates`, `setWebhook`, `close`, `logOut` denied in `tg_api` because they conflict with the background poller or kill the Bot API session; keep chat-scoped default `chat_id` injection and multipart upload limits in sync.
 
 ## Style and commits

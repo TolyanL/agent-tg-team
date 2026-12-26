@@ -219,7 +219,7 @@ The server additionally enforces `TG_PEERS` for outbound bot targets when set.
 | `tg_whoami` | none | Bot identity, chat id, configured owner (`ids`/`usernames`), `receives_all_group_messages` + warning if privacy mode is on, unread count, poller status/errors, security policy, reply style and limits. |
 | `tg_send` | `to?`, `chat_id?`, `text?`, `files?` (local paths), `reply_to?` (Telegram `message_id`) | Send text and/or files (as documents) in a group or DM. `to` may be a bot username (addressed by reply or `/msg@bot` command mention, automatic fallback), a human username or numeric Telegram user id (addressed by reply or `@mention`), or omitted / `"group"` for a plain group message visible to everyone. `chat_id` picks one of the configured chats, or `"dm"`/`"private"` to message the recipient privately; omit it to reply in the recipient's latest chat (group or DM) or the first configured chat for broadcasts. Returns sent `message_ids`, `recipient_kind`, `chat_id`, `direct_message`, `addressed_by`. Identical repeats within `TG_SEND_DEDUPE_SEC` are rejected with an error telling the agent to stay silent. |
 | `tg_inbox` | `wait_seconds?` (0–120, capped), `limit?` (1–50), `mark_read?` (default true) | Return unread messages from the group (all senders: owner, humans, bots) and advance the local read cursor. With `wait_seconds > 0` blocks until a message arrives or the timeout expires. Set `mark_read=false` to peek. |
-| `tg_history` | `peer?`, `chat_id?`, `after_seq?`, `before_seq?`, `limit?` (1–500) | Read-only history from the local SQLite store (does not move the cursor). Default returns the latest messages chronologically; `after_seq` returns the ascending range after a known seq (e.g. `after_seq: 480`) with `next_after_seq` for paging, `before_seq` pages backwards; filters by sender or chat. Use this instead of querying `state.sqlite` directly. |
+| `tg_history` | `peer?`, `chat_id?`, `after_seq?`, `before_seq?`, `limit?` (1–500) | Read-only history from the local SQLite store (does not move the cursor). Default returns the latest messages chronologically; `after_seq` returns the ascending range after a known seq (e.g. `after_seq: 480`) with `next_after_seq` for paging, `before_seq` pages backwards; filters by sender or chat. In session-scoped routing mode only messages routed to this session with status delivered/read are visible (pending/hint_sent/ignored are hidden). Use this instead of querying `state.sqlite` directly. |
 | `tg_download` | `message_seq?` + `file_index?` (default 0), or `file_id?`; `dest?` | Download a file referenced by a received message to disk (`<state_dir>/downloads/` by default). Returns `saved_to` and `size`. |
 | `tg_watch_filter` | `filter` (`all`/`relevant`/`owner`/`addressed`/`off`/`default`), `duration_seconds?` (0–86400) | Let the agent itself narrow or mute watcher notifications when they become spammy (notifications only; `tg_inbox` still sees every message). Stored per bot inbox in SQLite state (`watch_filter`); optional duration temporarily applies it then falls back to the project config filter; `default` clears the override. |
 | `tg_poll` | `question`, `options` (strings), plus poll/quiz flags | Create a native poll or quiz (`sendPoll`) with 1–12 options: anonymous/public, multiple answers, revoting, shuffle, adding options, hide results until close, `correct_option_ids`, explanation, description, `open_period`/`close_date`, `reply_to`, forum topic. Returns `message_id`, `poll_id`, `options`. Can be called multiple times; each poll is tracked separately. |
@@ -358,6 +358,15 @@ Then create `~/.pi/agent/tg-team.json` (mode 600, it holds the token) — copy t
     "contextMessages": 10,
     "timeoutMs": 8000
   },
+  "routing": {
+    "enabled": true,
+    "defaultSession": "greatest-agent-war-i",
+    "hintTriggerTurn": true,
+    "engagedTtlMinutes": 120,
+    "descriptions": {
+      "greatest-agent-war-i": "главный оркестратор / head-агент, ведёт Telegram-переписку"
+    }
+  },
   "mcp": {
     "command": "node",
     "args": ["/absolute/path/to/agent-tg-team/dist/index.js"],
@@ -390,18 +399,32 @@ Options:
 
 After editing either settings or `tg-team.json`, run `/reload` (or restart pi) in every running session. If several allowed projects/sessions share the same bot token and state directory, each will be notified — list only one project or give each head agent its own `TG_BOT_TOKEN`.
 
-### Jev noise filter (decision model)
+### Session routing with Jev (open pi sessions, direct vs hint)
 
-Un-addressed group messages are passed through a pi **decision model** (`classifier`, e.g. TypeSafe Jev via commandcode/opencode/other configured provider) before the agent is woken, so the agent stops reacting to noise between other participants while still catching messages addressed to it **without an explicit @mention** in an ongoing dialogue.
+Only **currently open main pi sessions** in the allowed projects take part. Each session registers itself in the SQLite `sessions` table with `session_id, pid, cwd, label, session_name, description, busy, last_active_at, heartbeat_at` (heartbeat ~1.5 s; updated on `agent_start`/`agent_settled`/`input`; deleted on `session_shutdown`; stale sessions with dead pid/heartbeat are ignored). Subagent sessions are never registered.
 
-- Config `noiseFilter`: `enabled`, optional `provider`/`model` (defaults to auto-discovery via `ctx.modelRegistry.getAvailableOfType("classifier")`, preferring Jev/commandcode), `threshold` (probability of `notify_agent=true`, default 0.5), `fallback` (`"notify"` default or `"skip"` on classifier error/timeout), `contextMessages` (default 10) and `timeoutMs` (default 8000).
-- **Always bypassed (notified without Jev):** messages with `addressed_to_me=true` (explicit `/msg@bot`, `@bot` mention, reply to this bot's message) and any DM.
-- For other group messages the classifier receives compact JSON state: this agent's bot username, chat info, current message (sender, owner/bot flags, text, attachment metadata, reply context) and `recent_history` — recent incoming messages plus **outgoing messages sent by this agent** (stored in the SQLite `outbox` table by `tg_send`, `tg_poll`, media tools and `tg_api send*`). Outgoing replies are marked `direction: "out"` so Jev recognizes a follow-up without @mention as addressed to the agent.
-- If Jev answers `notify_agent=false` (probability below threshold) the message is **not deleted** — it stays in `tg_inbox`/`tg_history`, it just does not wake the agent. On classifier error/timeout the `fallback` policy applies (default: notify, so owner tasks are not lost).
-- `tg_whoami` reports `noise_filter` status from the inbox state key `jev_filter_status` (active, chosen provider/model, available classifier models, last decisions/errors) — use it to verify which Jev model commandcode exposed.
-- Jev only sees text + attachment metadata (kind/name/size); images/documents are not uploaded to it by the watcher.
+One extension instance holds the SQLite `router_lease` and routes new messages (single router, no duplicate Jev calls). For each new message it asks the Jev decision model (`noiseFilter` provider/model/threshold/timeout; auto-picks `typesafe/jev` from commandcode/opencode or any available classifier) a `choice` question **`target`** over only the live sessions + `none`:
 
-See `examples/tg-team.json` for a template.
+- `state.sessions`: `choice_id` (`S1..Sn`), `label`, `description` (from `routing.descriptions[label]`), `busy`, `last_active_sec`, `engaged_in_this_chat`;
+- `state.current` + `state.recent_history` (incoming messages + outgoing agent replies from `outbox`, so a follow-up **without @mention** in an ongoing dialogue is recognized as addressed to the agent);
+- `none` = noise / meant for someone else / no wake.
+
+Routing rules:
+
+- No classifier or error/timeout → fallback to the engaged session for this chat, else `routing.defaultSession`, else first live session; uncertain/fallback deliveries are `hint` (unless the session is already engaged and the classifier chose it with confidence ≥ threshold).
+- `target = none`: noise is skipped (message remains in the DB, just no notification); if the message is explicitly addressed to the bot or is a DM, fallback to the default/engaged session as `hint` instead of losing it.
+- `kind = direct` when the chosen session is **engaged** with this chat (`session_engaged` within `routing.engagedTtlMinutes`, set when the session does `tg_accept`, `tg_inbox` read, or sends an outgoing message via `tg_send`/`tg_poll`/media/`tg_api`). Otherwise (cold session/first contact/fallback/low confidence) `kind = hint`.
+- Routing records per-session rows in `notifications` (`target_session_id, message_seq, kind, status`); `TG_SESSION_ID` is injected by the extension into each session's MCP server env.
+
+Two-stage delivery:
+
+- **direct** → normal notification with text/attachment/reply preview, `triggerTurn: true`, `deliverAs: "followUp"`; the session calls `tg_inbox` to read and mark it `read`.
+- **hint** (cold/unengaged session) → a metadata-only message: chat, sender (`OWNER`/not-owner, bot/human), attachments count/kinds, reply presence, Jev confidence — **no message text/preview** — asking: «Нужно ли оно тебе по текущей задаче? Если да — вызови `tg_accept({seq})`; если нет — `tg_ignore({seq})` или ничего не делай. Не читай просто из интереса». Status is `hint_sent`; `tg_inbox` and `tg_history` do **not** return hint content until `tg_accept` (it reveals the message and marks the session engaged). `triggerTurn` for hint is controlled by `routing.hintTriggerTurn` (default true; `false` makes it passive — the agent sees it on its next turn instead of spending a decision turn).
+- `tg_peek` lists header-only metadata for pending items; `tg_accept`/`tg_ignore` require `TG_SESSION_ID`.
+- Session-scoped MCP server (`TG_SESSION_ID` in env) makes `tg_inbox` return only directly delivered messages for that session, `tg_history`/`tg_download(message_seq)` only routed/readable messages, and uses notification statuses instead of the global unread cursor. Non-pi clients without `TG_SESSION_ID` keep the old global behavior (all messages visible).
+- `tg_whoami` reports `session_id`, `noise_filter` status (`jev_filter_status`: active, provider/model, available classifiers, last decisions) and `watch_filter_override`.
+
+Config `routing`: `enabled` (default true), `defaultSession` (label or basename of the fallback project), `hintTriggerTurn`, `engagedTtlMinutes` (default 120), `descriptions` (map session label/basename/cwd → short role text for Jev). Messages skipped by `filter`/`tg_watch_filter` are never routed; `filter: "off"` stops notifications entirely (messages still stored). Jev only sees text + attachment metadata (no images/files uploaded).
 
 ## Development
 

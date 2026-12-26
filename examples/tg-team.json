@@ -31,5 +31,14 @@
     "fallback": "notify",
     "contextMessages": 10,
     "timeoutMs": 8000
+  },
+  "routing": {
+    "enabled": true,
+    "defaultSession": "greatest-agent-war-i",
+    "hintTriggerTurn": true,
+    "engagedTtlMinutes": 120,
+    "descriptions": {
+      "greatest-agent-war-i": "head agent coordinating via Telegram"
+    }
   }
 }
