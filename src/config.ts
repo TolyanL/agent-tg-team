@@ -10,6 +10,7 @@ export interface Config {
   peers: string[];
   owners: { ids: number[]; usernames: string[] };
   agentName: string;
+  sessionId: string;
   stateDir: string;
   maxTextLength: number;
   pollTimeoutSec: number;
@@ -89,6 +90,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     peers: parsePeers(env.TG_PEERS),
     owners: parseOwners(env.TG_OWNER),
     agentName: env.TG_AGENT_NAME?.trim() || "",
+    sessionId: env.TG_SESSION_ID?.trim() || "",
     stateDir: path.join(stateRoot, tokenKey),
     maxTextLength: num(env.TG_MAX_TEXT, 3900, 500, 4000),
     pollTimeoutSec: num(env.TG_POLL_TIMEOUT, 25, 1, 50),

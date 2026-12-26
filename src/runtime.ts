@@ -95,6 +95,26 @@ function formatStored(msg: StoredMessage): Record<string, unknown> {
   };
 }
 
+function formatHeader(msg: StoredMessage): Record<string, unknown> {
+  return {
+    seq: msg.seq,
+    message_id: msg.message_id,
+    chat: describeChat(msg),
+    from: {
+      id: msg.from_id,
+      username: msg.from_username || null,
+      first_name: msg.from_first_name || null,
+      is_bot: msg.from_is_bot,
+      is_owner: msg.is_owner,
+    },
+    addressed_to_me: msg.addressed_to_me,
+    attachments: msg.files.map((f) => ({ kind: f.kind, name: f.name, size: f.size, mime_type: f.mime_type })),
+    attachments_count: msg.files.length,
+    has_reply: Boolean(msg.reply_to),
+    reply_from: msg.reply_to?.from_username || msg.reply_to?.from_first_name || null,
+  };
+}
+
 export class Runtime {
   readonly config: Config;
   readonly store: Store;
@@ -595,6 +615,34 @@ export class Runtime {
     const waitSeconds = Math.min(this.config.maxWaitSec, Math.max(0, args.wait_seconds ?? 0));
     const markRead = args.mark_read ?? true;
 
+    if (this.config.sessionId) {
+      const sessionId = this.config.sessionId;
+      let messages: StoredMessage[];
+      let timedOut = false;
+      if (waitSeconds > 0) {
+        const res = await this.store.waitForSessionDelivered(sessionId, waitSeconds, limit);
+        messages = res.messages;
+        timedOut = res.timed_out;
+      } else {
+        messages = this.store.listSessionDelivered(sessionId, limit);
+      }
+      if (markRead && messages.length > 0) {
+        for (const message of messages) {
+          this.store.updateNotificationStatus(sessionId, message.seq, "read", ["delivered"]);
+          this.store.touchEngaged(sessionId, message.chat_id);
+        }
+      }
+      return {
+        messages: messages.map(formatStored),
+        count: messages.length,
+        unread_remaining: this.store.sessionUnreadCount(sessionId),
+        waited_seconds: waitSeconds,
+        timed_out: timedOut,
+        session_id: sessionId,
+        scoped_to_session: true,
+      };
+    }
+
     let messages: StoredMessage[];
     let timedOut = false;
     if (waitSeconds > 0) {
@@ -633,13 +681,22 @@ export class Runtime {
     const chatId = args.chat_id !== undefined && args.chat_id !== null && String(args.chat_id).trim() !== ""
       ? String(args.chat_id).trim()
       : undefined;
-    const messages = this.store.history({
-      peer,
-      chatId,
-      limit,
-      beforeSeq: args.before_seq,
-      afterSeq: args.after_seq,
-    });
+    const messages = this.config.sessionId
+      ? this.store.historyForSession({
+          sessionId: this.config.sessionId,
+          peer,
+          chatId,
+          limit,
+          beforeSeq: args.before_seq,
+          afterSeq: args.after_seq,
+        })
+      : this.store.history({
+          peer,
+          chatId,
+          limit,
+          beforeSeq: args.before_seq,
+          afterSeq: args.after_seq,
+        });
     return {
       messages: messages.map(formatStored),
       count: messages.length,
@@ -647,6 +704,81 @@ export class Runtime {
       before_seq: args.before_seq ?? null,
       limit,
       next_after_seq: messages.length === limit ? messages[messages.length - 1].seq : null,
+      scoped_to_session: Boolean(this.config.sessionId),
+    };
+  }
+
+  async peek(args: { limit?: number }): Promise<Record<string, unknown>> {
+    await this.ready();
+    const limit = Math.min(50, Math.max(1, Math.floor(args.limit ?? 20)));
+    if (!this.config.sessionId) {
+      const messages = this.store.listUnread(limit);
+      return {
+        messages: messages.map((message) => ({ ...formatHeader(message), kind: "inbox", status: "unread" })),
+        count: messages.length,
+        scoped_to_session: false,
+        note: "Header-only view (no message text). Use tg_inbox to read full messages.",
+      };
+    }
+    const entries = this.store.listSessionNotifications(
+      this.config.sessionId,
+      ["pending", "hint_sent", "delivered"],
+      limit,
+    );
+    return {
+      messages: entries.map((entry) => ({
+        ...formatHeader(entry.message),
+        kind: entry.kind,
+        status: entry.status,
+        confidence: entry.confidence,
+        reason: entry.reason,
+      })),
+      count: entries.length,
+      scoped_to_session: true,
+      note:
+        "Header-only view (no message text). For hint notifications call tg_accept({seq}) to reveal the message if it is relevant to your current task; otherwise tg_ignore({seq}).",
+    };
+  }
+
+  async accept(args: { seq: number }): Promise<Record<string, unknown>> {
+    await this.ready();
+    if (!this.config.sessionId) {
+      throw new ToolError("tg_accept requires a session-scoped pi setup (TG_SESSION_ID is not set for this MCP server).");
+    }
+    const sessionId = this.config.sessionId;
+    if (!Number.isInteger(args.seq)) throw new ToolError("seq must be an integer message seq (from tg_peek/notification).");
+    const entry = this.store.findSessionNotification(sessionId, args.seq);
+    if (!entry) {
+      throw new ToolError(`No Telegram notification for seq ${args.seq} is routed to this session. Call tg_peek to list pending items.`);
+    }
+    if (entry.status === "ignored") throw new ToolError(`Notification for seq ${args.seq} was ignored; it cannot be accepted.`);
+    this.store.updateNotificationStatus(sessionId, args.seq, "read", ["pending", "hint_sent", "delivered", "read"]);
+    this.store.touchEngaged(sessionId, entry.message.chat_id);
+    return {
+      accepted: true,
+      seq: entry.message_seq,
+      kind: entry.kind,
+      message: formatStored(entry.message),
+      note: "Session is now engaged with this chat; future routed messages may be delivered directly.",
+    };
+  }
+
+  async ignore(args: { seq: number }): Promise<Record<string, unknown>> {
+    await this.ready();
+    if (!this.config.sessionId) {
+      throw new ToolError("tg_ignore requires a session-scoped pi setup (TG_SESSION_ID is not set for this MCP server).");
+    }
+    const sessionId = this.config.sessionId;
+    if (!Number.isInteger(args.seq)) throw new ToolError("seq must be an integer message seq (from tg_peek/notification).");
+    const entry = this.store.findSessionNotification(sessionId, args.seq);
+    if (!entry) throw new ToolError(`No Telegram notification for seq ${args.seq} is routed to this session.`);
+    const changed = this.store.updateNotificationStatus(sessionId, args.seq, "ignored", ["pending", "hint_sent", "delivered"]);
+    return {
+      ignored: true,
+      changed,
+      seq: args.seq,
+      status: changed ? "ignored" : entry.status,
+      note: "The message stays in the Telegram server store but will not be shown to this session again.",
     };
   }
 
@@ -669,6 +801,13 @@ export class Runtime {
       nameHint = file.name;
     }
     if (!fileId) throw new ToolError("Provide file_id or message_seq.");
+    if (this.config.sessionId && args.message_seq !== undefined) {
+      if (!this.store.isMessageReadableForSession(this.config.sessionId, args.message_seq)) {
+        throw new ToolError(
+          `Message seq ${args.message_seq} is not readable in this session. Pending/hint messages must be accepted via tg_accept({seq}) first.`,
+        );
+      }
+    }
 
     const file = await this.api.getFile(fileId);
     if (!file.file_path) throw new ToolError("Telegram getFile returned no file_path");
@@ -790,6 +929,7 @@ export class Runtime {
     if (!messageId) return;
     const resolvedChat = String(result.chat?.id ?? chatId ?? this.config.chatIds[0]);
     this.store.recordOutgoing({ chatId: resolvedChat, messageId, text });
+    if (this.config.sessionId) this.store.touchEngaged(this.config.sessionId, resolvedChat);
   }
 
   private rememberPollFromResult(result: any, fallbackChatId?: string): void {
@@ -1058,6 +1198,8 @@ export class Runtime {
       username: me.username,
       chat_id: this.config.chatIds[0],
       chat_ids: this.config.chatIds,
+      session_id: this.config.sessionId || null,
+      session_scoped: Boolean(this.config.sessionId),
       command: this.config.command,
       owner: {
         configured,
