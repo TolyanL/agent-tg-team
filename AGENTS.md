@@ -62,6 +62,7 @@ Tests import from `dist/`, so always rebuild before running tests (`npm test` do
 - One bot token = one logical agent. Local processes sharing a token/state directory elect one poller via the SQLite lease; others are followers. Do not run the same token on two machines (Telegram returns `409 Conflict`).
 - `getUpdates` offset and unread cursor live in SQLite `state`; incoming dedupe is the unique `(chat_id, message_id)` constraint.
 - Schema changes must migrate existing state databases in place (`Store.migrateColumns`); keep backward compatibility with the v1.0/v2.0 schema.
+- Agents must read history via `tg_inbox`/`tg_history`/`tg_download`, never by querying `state.sqlite` directly. Keep `tg_history` supporting `after_seq` (ascending range), `before_seq`, `chat_id`, `peer` and limits up to 500; server instructions and tool descriptions must state this.
 - Keep the 20/min per-recipient rate limit (`TG_RATE_PER_MIN`), duplicate-send suppression (`TG_SEND_DEDUPE_SEC`, default 60s) and bounded `tg_inbox` waits; Telegram requires loop prevention. Do not weaken `SECURITY_POLICY`'s "default to silence / no acknowledgements or status-only pings" guidance.
 
 ### Watcher extension
