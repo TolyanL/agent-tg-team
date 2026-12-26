@@ -385,6 +385,55 @@ After editing either settings or `tg-team.json`, run `/reload` (or restart pi) i
 
 See `examples/tg-team.json` for a template.
 
+### OpenCode plugin
+
+OpenCode has its own plugin API (V2 `@opencode/plugin`). The repository ships an equivalent OpenCode server plugin in `extensions/opencode/` (`index.ts` + `package.json`) with the same config shape and watcher behavior for OpenCode head agents:
+
+1. **Project-scoped MCP registration.** When OpenCode loads the plugin for a location, it checks `ctx.location.directory` / `project.canonical` against `projects` in the OpenCode `tg-team.json`. For allowed locations it registers the `tg_team` local MCP server through `ctx.mcp.transform(...)` (do **not** add `tg_team` to `mcp.servers` in `opencode.json`). Subagent agents get a deny permission rule for `tg_team_*`, so subagents do not see Telegram tools.
+2. **Non-blocking inbox watcher.** Like the pi extension, it watches the same SQLite inbox every 1.5 s and, on new messages matching the filter, wakes the newest non-archived root session (a session without `parentID`) of the location with a queued prompt beginning `[tg_team] ...`. It baselines at the current latest seq (no backlog replay), does not mark messages read, and supports `TG_WATCH=0/false/off` plus runtime `tg_watch_filter` overrides.
+
+Install:
+
+1. Build the server (`npm ci && npm run build`) so `dist/index.js` and `dist/watch-filter.js` exist.
+2. Add the local plugin directory to the global or project `opencode.json(c)`:
+
+```jsonc
+{
+  "plugins": [
+    "file:///absolute/path/to/agent-tg-team/extensions/opencode"
+  ]
+}
+```
+
+3. Create the OpenCode `tg-team.json` config. Resolution order: `TG_TEAM_CONFIG`, then `$OPENCODE_CONFIG_DIR/tg-team.json`, then `$XDG_CONFIG_HOME/opencode/tg-team.json`, then `~/.config/opencode/tg-team.json` (mode 600; it holds the token). The shape is the same as the pi `tg-team.json` above (`projects`, `watch`, `filter`, `mcp` with `command`/`args`/`env`; `${ENV_VAR}` references are expanded from the OpenCode server process env, `NODE_USE_ENV_PROXY=1` is added automatically). Example:
+
+```json
+{
+  "projects": ["/absolute/path/to/head-agent-project"],
+  "watch": true,
+  "filter": "all",
+  "mcp": {
+    "command": "node",
+    "args": ["/absolute/path/to/agent-tg-team/dist/index.js"],
+    "timeout": 130,
+    "exposure": "direct",
+    "env": {
+      "TG_BOT_TOKEN": "${TG_BOT_TOKEN}",
+      "TG_CHAT_ID": "-1001234567890",
+      "TG_OWNER": "5056802898",
+      "TG_WATCH": "1"
+    }
+  }
+}
+```
+
+Notes:
+
+- The OpenCode plugin exposes `tg_team` with `codemode: false` and MCP protocol `legacy` by default (direct tools, `execution` timeout 130 s by default; `mcp.timeout` accepts pi-style seconds or milliseconds). Set `"codemode": true` in `mcp` if you prefer Code Mode tool grouping.
+- The watcher runs inside the OpenCode server runtime; it uses `node:sqlite` (the same driver as the pi extension) and falls back to `bun:sqlite` when the runtime only provides Bun's SQLite module.
+- Reload/restart OpenCode or use the MCP management view (`/mcps`, `opencode mcp list`) after changing the plugin config or `tg-team.json`. If you run both the pi extension and OpenCode plugin against the same bot token/state directory, they elect one poller via the SQLite lease but both watchers may wake their own sessions — usually pick one client per bot token.
+- OpenCode plugin docs: `https://opencode.ai/v2/docs/build/plugins`.
+
 ## Development
 
 ```bash
