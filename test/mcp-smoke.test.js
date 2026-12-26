@@ -27,7 +27,7 @@ test("MCP server lists tools over stdio", async () => {
   await client.connect(transport);
   const { tools } = await client.listTools();
   const names = tools.map((t) => t.name).sort();
-  assert.deepEqual(names, ["tg_api", "tg_download", "tg_history", "tg_inbox", "tg_media", "tg_media_group", "tg_poll", "tg_poll_results", "tg_send", "tg_watch_filter", "tg_whoami"]);
+  assert.deepEqual(names, ["tg_accept", "tg_api", "tg_download", "tg_history", "tg_ignore", "tg_inbox", "tg_media", "tg_media_group", "tg_peek", "tg_poll", "tg_poll_results", "tg_send", "tg_watch_filter", "tg_whoami"]);
   await client.close();
   await transport.close();
 });

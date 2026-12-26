@@ -125,6 +125,71 @@ test("records outgoing messages in outbox and deduplicates by chat/message", () 
   store.close();
 });
 
+test("registers sessions, heartbeats, busy state and removes them", () => {
+  const { store } = tempStore();
+  store.upsertSession({ sessionId: "s1", pid: process.pid, cwd: "/p/a", project: "/p/a", label: "a", description: "Agent A" });
+  store.upsertSession({ sessionId: "s2", pid: process.pid, cwd: "/p/b", project: "/p/b", label: "b", description: "Agent B" });
+  assert.deepEqual(store.listLiveSessions(60000, 10).map((s) => s.session_id).sort(), ["s1", "s2"]);
+  store.updateSession("s1", { busy: true, lastActiveAt: 12345 });
+  const s1 = store.listLiveSessions(60000, 10).find((s) => s.session_id === "s1");
+  assert.equal(s1.busy, true);
+  store.deleteSession("s2");
+  assert.deepEqual(store.listLiveSessions(60000, 10).map((s) => s.session_id), ["s1"]);
+  store.close();
+});
+
+test("router lease is exclusive and released", () => {
+  const { store } = tempStore();
+  assert.equal(store.acquireRouterLease("s1", process.pid, 60000), true);
+  assert.equal(store.acquireRouterLease("s2", process.pid, 60000), false);
+  assert.equal(store.routerLeaseOwner(), "s1");
+  store.releaseRouterLease("s1");
+  assert.equal(store.acquireRouterLease("s2", process.pid, 60000), true);
+  store.close();
+});
+
+test("notifications are per-session, scoped and status transitions are guarded", () => {
+  const { store } = tempStore();
+  const m1 = store.insertMessage(msg(101));
+  const m2 = store.insertMessage(msg(102));
+  assert.equal(store.insertNotification({ messageSeq: m1, chatId: "-100123", targetSessionId: "s1", kind: "hint", confidence: 0.9 }), true);
+  assert.equal(store.insertNotification({ messageSeq: m1, chatId: "-100123", targetSessionId: "s1", kind: "hint" }), false);
+  store.insertNotification({ messageSeq: m2, chatId: "-100123", targetSessionId: "s1", kind: "direct" });
+  store.insertNotification({ messageSeq: m2, chatId: "-100123", targetSessionId: "s2", kind: "direct" });
+
+  assert.equal(store.listSessionNotifications("s1", ["pending"], 10).length, 2);
+  assert.equal(store.listSessionNotifications("s2", ["pending"], 10).length, 1);
+  assert.equal(store.listSessionDelivered("s1", 10).length, 0);
+
+  // hint notification: claimed as hint_sent, hidden from inbox/history until accepted
+  assert.equal(store.updateNotificationStatus("s1", m1, "hint_sent", ["pending"]), true);
+  assert.equal(store.listSessionDelivered("s1", 10).length, 0);
+  assert.equal(store.isMessageReadableForSession("s1", m1), false);
+  assert.equal(store.historyForSession({ sessionId: "s1", limit: 10 }).length, 0);
+  assert.equal(store.updateNotificationStatus("s1", m1, "read", ["hint_sent"]), true);
+  assert.equal(store.isMessageReadableForSession("s1", m1), true);
+  assert.equal(store.isMessageReadableForSession("s2", m1), false);
+  assert.deepEqual(store.historyForSession({ sessionId: "s1", limit: 10 }).map((m) => m.seq), [m1]);
+
+  // direct notification: delivered -> visible in session inbox and readable
+  assert.equal(store.updateNotificationStatus("s1", m2, "delivered", ["pending"]), true);
+  assert.equal(store.listSessionDelivered("s1", 10).length, 1);
+  assert.equal(store.sessionUnreadCount("s1"), 1);
+  assert.equal(store.sessionUnreadCount("s2"), 0);
+  assert.deepEqual(store.historyForSession({ sessionId: "s1", limit: 10 }).map((m) => m.seq), [m1, m2]);
+  store.close();
+});
+
+test("engagement is recorded per session and chat", () => {
+  const { store } = tempStore();
+  assert.equal(store.isEngaged("s1", "-100123", 60000), false);
+  store.touchEngaged("s1", "-100123");
+  assert.equal(store.isEngaged("s1", "-100123", 60000), true);
+  assert.equal(store.isEngaged("s1", "-100999", 60000), false);
+  assert.equal(store.isEngaged("s2", "-100123", 60000), false);
+  store.close();
+});
+
 test("lease is exclusive and released", () => {
   const { store } = tempStore();
   assert.equal(store.tryAcquireLease("owner-a", process.pid, 60_000), true);
