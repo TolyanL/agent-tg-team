@@ -203,12 +203,12 @@ export function hintText(msg: StoredMessage, entry: any): string {
     : "0";
   const conf = entry.confidence !== null && entry.confidence !== undefined ? ` (confidence ${Number(entry.confidence).toFixed(2)})` : "";
   return (
-    `[tg_team hint] В Telegram есть непрочитанное сообщение (seq: ${msg.seq}, message_id: ${msg.message_id}).\n` +
-    `Чат: ${describeChatMsg(msg)}; от: ${describeSenderMsg(msg)}; вложений: ${files}; есть reply-контекст: ${msg.reply_to ? "да" : "нет"}.\n` +
-    `Jev выбрал эту сессию${conf}. Текст сообщения скрыт.\n` +
-    `Нужно ли оно тебе по текущей задаче (или это от владельца/продолжение диалога с тобой)? ` +
-    `Если да — вызови tg_accept({seq: ${msg.seq}}), он вернёт текст и вложения. Если нет — tg_ignore({seq: ${msg.seq}}) или просто ничего не делай. ` +
-    `Не читай сообщения просто из интереса.`
+    `[tg_team hint] There is an unread Telegram message (seq: ${msg.seq}, message_id: ${msg.message_id}).\n` +
+    `Chat: ${describeChatMsg(msg)}; from: ${describeSenderMsg(msg)}; attachments: ${files}; has reply context: ${msg.reply_to ? "yes" : "no"}.\n` +
+    `Jev selected this session${conf}. Message text is hidden.\n` +
+    `Is it relevant to your current task (or from the owner / a continuation of a conversation with you)? ` +
+    `If yes — call tg_accept({seq: ${msg.seq}}) to reveal the text and attachments. If not — tg_ignore({seq: ${msg.seq}}) or do nothing. ` +
+    `Do not read messages just out of curiosity.`
   );
 }
 

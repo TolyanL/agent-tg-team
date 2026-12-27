@@ -133,7 +133,7 @@ export default function (pi: ExtensionAPI) {
         criteria[item.key] =
           `${s.label}${s.description ? ` — ${s.description}` : ""} [cwd: ${s.cwd || s.project}]; busy=${s.busy}; last_active=${ageSec}s ago; engaged_in_this_chat=${engaged}`;
       }
-      criteria.none = "шум / сообщение не предназначено ни одной из этих сессий / не нужно будить никого";
+      criteria.none = "noise / the message is not intended for any of these sessions / nobody needs to be woken";
       try {
         const state = {
           ...buildNoiseState(db, row, botUsername, noiseConfig.contextMessages),
@@ -155,12 +155,12 @@ export default function (pi: ExtensionAPI) {
               target: {
                 type: "choice",
                 instructions:
-                  "Ты выбираешь, какой открытой сейчас сессии pi адресовано НОВОЕ сообщение из Telegram. " +
-                  "Учитывай роль/описание сессии, её рабочую директорию cwd (например, проект agents-war или сервер ARK/homelab), кто с кем ведёт диалог в recent_history (direction='out' — исходящие ответы этого бота-агента), кто busy, engaged_in_this_chat, и текст текущего сообщения. " +
-                  "Если сообщение продолжает беседу с сессией (даже без @упоминания) — выбирай её. " +
-                  "Если сообщение от владельца и похоже на задачу/вопрос для кого-то из сессий — выбирай подходящую (при сомнении — engaged/default). " +
-                  "Если это шум, трёп между другими людьми/ботами, не требующий внимания ни одной сессии — выбирай none. " +
-                  "Ключи S1..Sn соответствуют списку sessions в state.",
+                  "Choose which currently open pi session the NEW Telegram message is addressed to. " +
+                  "Consider each session's role/description, its working directory cwd (e.g. the agents-war project or the ARK/homelab server), who is talking to whom in recent_history (direction='out' — outgoing replies of this bot-agent), busy, engaged_in_this_chat, and the current message text. " +
+                  "If the message continues a conversation with a session (even without an @mention) — choose that session. " +
+                  "If the message is from the owner and looks like a task/question for one of the sessions — choose the suitable one (when unsure — engaged/default). " +
+                  "If it is noise or chatter between other people/bots that needs no session's attention — choose none. " +
+                  "Keys S1..Sn correspond to the sessions list in state.",
                 criteria,
               },
             },
