@@ -112,6 +112,16 @@ npm test
 
 The MCP server entry point is `dist/index.js` (stdio transport).
 
+### Install the pi extension as a pi package
+
+The repository is also a [Pi package](https://github.com/earendil-works/pi-coding-agent) with a `pi.extensions` manifest exposing the optional watcher extension. Install it globally (or project-locally with `-l`) from a GitHub git tag:
+
+```bash
+pi install git:github.com/TolyanL/agent-tg-team@v2.16.0
+```
+
+Pi clones the repository into `~/.pi/agent/git/github.com/TolyanL/agent-tg-team`, runs `npm install` there (the package's `prepare` script builds `dist/` so the extension can import its compiled helpers), and adds the package to `~/.pi/agent/settings.json`. The watcher extension is discovered automatically from the package's `pi` manifest — do not also list `extensions/tg-watcher.ts` manually in `extensions`, or the watcher will load twice. Use `pi update --extensions` to reconcile packages and `pi remove git:github.com/TolyanL/agent-tg-team` to uninstall. For local development you can instead use `pi -e ./extensions/tg-watcher.ts` or a local package path (`pi install ./`).
+
 ## Configuration
 
 | Variable | Required | Default | Description |
@@ -348,13 +358,13 @@ MCP itself is pull-only: an agent learns about new messages only by calling `tg_
    - The watcher starts from the **current latest message seq** (baseline), so opening a new session or reloading does not replay already-handled backlog — use `tg_history`/`tg_inbox` if you want to inspect old messages.
    - It only runs in **main** pi sessions (session file directly in the `--<cwd>--` session directory); subagent sessions persist under a session-id subdirectory and are skipped. It does not need MCP tools itself.
 
-Install the extension once globally in `~/.pi/agent/settings.json`:
+Install the extension once globally as a pi package:
 
-```json
-{
-  "extensions": ["/absolute/path/to/agent-tg-team/extensions/tg-watcher.ts"]
-}
+```bash
+pi install git:github.com/TolyanL/agent-tg-team@v2.16.0
 ```
+
+(For local development, the previous manual form is still supported: add `"extensions": ["/absolute/path/to/agent-tg-team/extensions/tg-watcher.ts"]` to `~/.pi/agent/settings.json`, but do not combine it with the `pi install` package — Pi would load the watcher twice.)
 
 Then create `~/.pi/agent/tg-team.json` (mode 600, it holds the token) — copy the full `mcpServers.tg_team` entry into `mcp` and list the only project(s) allowed to use/read Telegram:
 

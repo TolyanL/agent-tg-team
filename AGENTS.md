@@ -33,7 +33,7 @@ Tests import from `dist/`, so always rebuild before running tests (`npm test` do
 | `src/bot-api.ts` | Shared Bot API method maps (media kinds, denied methods, chat-scoped method detection) and `sendPoll` parameter builder. |
 | `src/runtime.ts` | Poller loop, recipient resolution, send + fallback logic, rate limiting, security policy text, tool operations. |
 | `src/index.ts` | MCP server (`@modelcontextprotocol/sdk`), tool registration, stdio lifecycle. |
-| `extensions/tg-watcher.ts` | Optional pi extension: registers `tg_team` MCP server only for allowlisted projects (`~/.pi/agent/tg-team.json`) and injects inbox notifications into main pi sessions (never subagents). |
+| `extensions/tg-watcher.ts` | Optional pi extension (also exposed as a `pi-package` via `package.json` `pi.extensions`; install with `pi install git:github.com/TolyanL/agent-tg-team@v2.16.0`): registers `tg_team` MCP server only for allowlisted projects (`~/.pi/agent/tg-team.json`) and injects inbox notifications into main pi sessions (never subagents). |
 | `test/` | `node:test` unit tests + MCP stdio smoke test. |
 
 ## Critical invariants
@@ -71,7 +71,7 @@ Tests import from `dist/`, so always rebuild before running tests (`npm test` do
 
 ### Watcher extension
 
-- `extensions/tg-watcher.ts` is optional and pi-only; the core MCP server must stay independent of it. Keep `tg_team` out of `~/.pi/agent/mcp.json`; the extension registers it per session via `pi.registerMcpServer` only when the session cwd is in `projects` of `~/.pi/agent/tg-team.json`.
+- `extensions/tg-watcher.ts` is optional and pi-only; `typescript` and `@types/node` are runtime `dependencies` so Pi's git package install (`npm install --omit=dev`) can run `prepare` and build `dist/` before loading the extension. the core MCP server must stay independent of it. Keep `tg_team` out of `~/.pi/agent/mcp.json`; the extension registers it per session via `pi.registerMcpServer` only when the session cwd is in `projects` of `~/.pi/agent/tg-team.json`.
 - It must only act in main sessions (session file directly under the `--<cwd>--` sessions directory), never subagent sessions, and must not mark messages read. It supports `watch`/`filter` (`all` or `relevant`: owner, addressed, DM) and baselines at the current latest seq so new sessions do not replay historical backlog.
 - It reads the inbox state DB resolved from `TG_BOT_TOKEN`/`TG_STATE_DIR` in the `mcp.env` of `tg-team.json`; keep this resolution in sync with `src/config.ts`.
 
